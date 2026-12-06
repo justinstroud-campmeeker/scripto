@@ -1,0 +1,132 @@
+import { toast } from './dom.js';
+import { state, charById, sceneTitle } from './store.js';
+
+const esc = (s) =>
+  String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+const SCENE_PREFIX = /^(INT|EXT|EST|INT\.?\/EXT|I\/E)[.\s]/i;
+
+function episodeInfo(ep) {
+  const number = state.project.episodes.indexOf(ep) + 1;
+  const series = state.project.series.title.trim() || 'Untitled Series';
+  const title = ep.title.trim();
+  const fileName = `${series} - E${String(number).padStart(2, '0')}${title ? ` - ${title}` : ''}`;
+  return { number, series, title, fileName };
+}
+
+/** Split a leading "(beat)" off a line of dialogue. */
+function splitParenthetical(text) {
+  const m = text.match(/^\s*(\([^)\n]*\))\s*([\s\S]*)$/);
+  return m ? { paren: m[1], text: m[2] } : { paren: null, text };
+}
+
+const sceneHeading = (scene, i) => (sceneTitle(scene) || `Scene ${i + 1}`).toUpperCase();
+const characterCue = (line) => (charById(line.characterId)?.name.trim() || 'UNKNOWN').toUpperCase();
+
+// ------------------------------------------------------------- Fountain --
+
+export function toFountain(ep) {
+  const { number, series, title } = episodeInfo(ep);
+  const out = [
+    `Title: ${series}`,
+    `Episode: ${number}${title ? ` – ${title}` : ''}`,
+    `Draft date: ${new Date().toLocaleDateString()}`,
+    '',
+  ];
+  if (ep.synopsis.trim()) out.push(`= ${ep.synopsis.trim().replace(/\n+/g, ' ')}`, '');
+
+  ep.scenes.forEach((scene, i) => {
+    const heading = sceneHeading(scene, i);
+    out.push(SCENE_PREFIX.test(heading) ? heading : `.${heading}`, '');
+    for (const line of scene.lines) {
+      const text = line.text.trim();
+      if (!text) continue;
+      if (line.type === 'direction') {
+        // Force action when it could be mistaken for a character cue or heading.
+        const forced = !/[a-z]/.test(text.split('\n')[0]) || /^[.!@~=#>\[]/.test(text);
+        out.push(`${forced ? '!' : ''}${text}`, '');
+      } else {
+        const cue = characterCue(line);
+        const { paren, text: body } = splitParenthetical(text);
+        out.push(/^[A-Z]/.test(cue) ? cue : `@${cue}`);
+        if (paren) out.push(paren);
+        // Blank lines inside a speech need two spaces in Fountain.
+        if (body) out.push(body.replace(/\n\s*\n/g, '\n  \n'));
+        out.push('');
+      }
+    }
+  });
+  return `${out.join('\n').trimEnd()}\n`;
+}
+
+// ------------------------------------------------------------------ PDF --
+
+export function toPrintHtml(ep) {
+  const { number, series, title } = episodeInfo(ep);
+  const body = [];
+  body.push(
+    `<section class="title-page"><h1>${esc(series)}</h1><p>Episode ${number}</p>` +
+      (title ? `<p class="ep-title">“${esc(title)}”</p>` : '') +
+      `<p class="date">${esc(new Date().toLocaleDateString())}</p></section>`,
+  );
+  ep.scenes.forEach((scene, i) => {
+    body.push(`<h2 class="scene-heading">${i + 1}. ${esc(sceneHeading(scene, i))}</h2>`);
+    for (const line of scene.lines) {
+      const text = line.text.trim();
+      if (!text) continue;
+      if (line.type === 'direction') {
+        body.push(`<p class="action">${esc(text)}</p>`);
+      } else {
+        const { paren, text: speech } = splitParenthetical(text);
+        body.push(
+          `<div class="speech"><div class="cue">${esc(characterCue(line))}</div>` +
+            (paren ? `<div class="paren">${esc(paren)}</div>` : '') +
+            (speech ? `<div class="dialogue">${esc(speech)}</div>` : '') +
+            '</div>',
+        );
+      }
+    }
+  });
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(series)}</title><style>
+  body { font-family: 'Courier Prime', 'Courier New', Courier, monospace; font-size: 12pt; line-height: 1.2; color: #000; margin: 0; }
+  .title-page { text-align: center; padding-top: 3in; break-after: page; }
+  .title-page h1 { font-size: 12pt; font-weight: bold; text-transform: uppercase; margin: 0 0 1.5em; }
+  .title-page p { margin: 0 0 0.6em; }
+  .title-page .date { margin-top: 3em; }
+  .scene-heading { font-size: 12pt; font-weight: bold; margin: 2em 0 1em; break-after: avoid; }
+  .action { margin: 0 0 1em; white-space: pre-wrap; }
+  .speech { margin: 0 0 1em; break-inside: avoid; }
+  .cue { margin-left: 2.2in; }
+  .paren { margin-left: 1.6in; margin-right: 2in; }
+  .dialogue { margin-left: 1in; margin-right: 1.5in; white-space: pre-wrap; }
+  </style></head><body>${body.join('\n')}</body></html>`;
+}
+
+// -------------------------------------------------------------- actions --
+
+export async function exportFountain(ep) {
+  const { fileName } = episodeInfo(ep);
+  try {
+    const file = await window.scripto.exportText({
+      name: fileName,
+      content: toFountain(ep),
+      extension: 'fountain',
+      label: 'Fountain Screenplay',
+    });
+    if (file) toast(`Exported ${file.split(/[\\/]/).pop()}`);
+  } catch (err) {
+    console.error(err);
+    toast('Export failed. See the developer console for details.');
+  }
+}
+
+export async function exportPdf(ep) {
+  const { fileName } = episodeInfo(ep);
+  try {
+    const file = await window.scripto.exportPdf({ name: fileName, html: toPrintHtml(ep) });
+    if (file) toast(`Exported ${file.split(/[\\/]/).pop()}`);
+  } catch (err) {
+    console.error(err);
+    toast('Export failed. See the developer console for details.');
+  }
+}

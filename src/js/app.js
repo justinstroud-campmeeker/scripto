@@ -1,0 +1,357 @@
+import { h, icon, isTextField, showModal, toast, closeMenu, keys, IS_MAC } from './dom.js';
+import {
+  state, setHooks, fixUi, normalize, newProject, sampleProject, serialize,
+  resetHistory, saveNow, flushSync, undo, redo, currentEpisode, episodeStats,
+} from './store.js';
+import { renderSidebar } from './sidebar.js';
+import { renderSeries } from './views/series.js';
+import { renderCharacters } from './views/characters.js';
+import { renderLocations } from './views/locations.js';
+import { renderScript, focusComposer } from './views/script.js';
+import { exportFountain, exportPdf } from './export.js';
+
+const els = {
+  app: document.getElementById('app'),
+  activity: document.getElementById('activity'),
+  sidebar: document.getElementById('sidebar'),
+  editor: document.getElementById('editor'),
+  status: document.getElementById('status'),
+};
+
+const SECTIONS = [
+  { id: 'series', label: 'Series', icon: 'series' },
+  { id: 'characters', label: 'Characters', icon: 'characters' },
+  { id: 'locations', label: 'Locations', icon: 'location' },
+  { id: 'episodes', label: 'Episodes', icon: 'episodes' },
+];
+
+// ---------------------------------------------------------------- render --
+
+let lastViewKey = null;
+
+function viewKey() {
+  const { ui } = state;
+  const sub = {
+    series: ui.seriesPage,
+    characters: ui.characterId,
+    locations: ui.locationId,
+  }[ui.section] ?? ui.episodeId;
+  return `${ui.section}:${sub}`;
+}
+
+function applyFocus(key, caret) {
+  const el = document.querySelector(`[data-fkey="${CSS.escape(key)}"]`);
+  if (!el) return;
+  el.focus({ preventScroll: true });
+  if (typeof el.value !== 'string' || typeof el.setSelectionRange !== 'function') return;
+  try {
+    const len = el.value.length;
+    if (Array.isArray(caret)) el.setSelectionRange(Math.min(caret[0], len), Math.min(caret[1], len));
+    else if (caret === 'start') el.setSelectionRange(0, 0);
+    else el.setSelectionRange(len, len);
+  } catch {
+    // Some input types don't support selection.
+  }
+}
+
+function renderActivity() {
+  els.activity.replaceChildren(
+    ...SECTIONS.map((s, i) =>
+      h(
+        'button',
+        {
+          class: `act${state.ui.section === s.id ? ' active' : ''}`,
+          type: 'button',
+          title: `${s.label} (${keys(`Ctrl+${i + 1}`)})`,
+          'aria-label': s.label,
+          'aria-pressed': String(state.ui.section === s.id),
+          onclick: () => selectSection(s.id),
+        },
+        icon(s.icon, 24),
+      ),
+    ),
+    h('div', { class: 'spacer' }),
+    h(
+      'button',
+      { class: 'act', type: 'button', title: 'Keyboard shortcuts (F1)', 'aria-label': 'Keyboard shortcuts', onclick: showShortcuts },
+      icon('keyboard', 22),
+    ),
+  );
+}
+
+function renderEditor() {
+  const { section } = state.ui;
+  const view =
+    section === 'series'
+      ? renderSeries()
+      : section === 'characters'
+        ? renderCharacters()
+        : section === 'locations'
+          ? renderLocations()
+          : renderScript();
+  els.editor.replaceChildren(view);
+}
+
+function formatRuntime(seconds) {
+  const m = Math.floor(seconds / 60);
+  const s = String(seconds % 60).padStart(2, '0');
+  return `${m}:${s}`;
+}
+
+function renderStatus() {
+  if (!state.project) return;
+  const name = state.path ? state.path.split(/[\\/]/).pop() : 'Unsaved project';
+  const labels = {
+    saved: 'Saved',
+    pending: 'Saving…',
+    saving: 'Saving…',
+    error: 'Save failed',
+    unsaved: 'Not saved: use File › Save Project As…',
+  };
+  const ep = currentEpisode();
+  let info = null;
+  if (ep) {
+    const st = episodeStats(ep);
+    info = `${st.scenes} scene${st.scenes === 1 ? '' : 's'} · ${st.lines} line${st.lines === 1 ? '' : 's'} · ${st.words} words · ≈ ${formatRuntime(st.seconds)} runtime`;
+  }
+  const parts = [
+    h('span', { class: 'status-file', title: state.path || '' }, name),
+    info ? h('span', { class: 'status-info' }, info) : null,
+    h('span', { class: 'spacer' }),
+    h('span', { class: `status-save ${state.status}` }, h('span', { class: 'status-dot' }), labels[state.status]),
+  ];
+  els.status.replaceChildren(...parts.filter(Boolean));
+}
+
+function renderAll() {
+  if (!state.project) return;
+  fixUi();
+  closeMenu();
+
+  const active = document.activeElement;
+  const fkey = active?.dataset?.fkey;
+  const caret = fkey && typeof active.selectionStart === 'number' ? [active.selectionStart, active.selectionEnd] : null;
+  const scrollTop = els.editor.querySelector('.scroll')?.scrollTop ?? 0;
+  const key = viewKey();
+
+  els.app.classList.toggle('no-sidebar', !state.ui.sidebar);
+  renderActivity();
+  renderSidebar(els.sidebar);
+  renderEditor();
+  renderStatus();
+  document.title = `${state.project.series.title.trim() || 'Untitled Series'} — Scripto`;
+
+  const scroller = els.editor.querySelector('.scroll');
+  if (scroller && key === lastViewKey) scroller.scrollTop = scrollTop;
+  lastViewKey = key;
+
+  const want = state.ui.focus;
+  state.ui.focus = null;
+  if (want) applyFocus(want.key, want.caret);
+  else if (fkey) applyFocus(fkey, caret);
+
+  if (state.ui.scrollTo) {
+    els.editor.querySelector(state.ui.scrollTo)?.scrollIntoView({ block: 'nearest' });
+    state.ui.scrollTo = null;
+  }
+}
+
+setHooks({
+  render: renderAll,
+  sidebar: () => state.project && renderSidebar(els.sidebar),
+  status: renderStatus,
+});
+
+// ------------------------------------------------------------ navigation --
+
+function selectSection(id) {
+  if (state.ui.section === id && state.ui.sidebar) state.ui.sidebar = false;
+  else {
+    state.ui.section = id;
+    state.ui.sidebar = true;
+  }
+  renderAll();
+}
+
+function showShortcuts() {
+  const rows = [
+    ['Script', null],
+    ['Enter', 'Add the line'],
+    ['Shift+Enter', 'New line inside the same line'],
+    ['Tab / Shift+Tab', 'Next / previous speaker'],
+    ['Alt+1 … Alt+9', 'Pick a character'],
+    ['Alt+0', 'Stage direction'],
+    ['Name: text', 'Type a name and colon to pick the speaker'],
+    ['Enter (in a line)', 'Add the next line right after it'],
+    ['Alt+↑ / Alt+↓', 'Move a line up or down'],
+    ['↑ / ↓', 'Move between lines'],
+    ['Backspace (empty line)', 'Delete the line'],
+    ['Esc', 'Stop inserting mid-scene'],
+    ['Ctrl+Enter', 'Jump to the line box'],
+    ['Locations', null],
+    ['Enter (in an asset)', 'Add the next asset'],
+    ['Backspace (empty asset)', 'Delete the asset'],
+    ['App', null],
+    ['Ctrl+1 / 2 / 3 / 4', 'Series / Characters / Locations / Episodes'],
+    ['Ctrl+B', 'Show or hide the sidebar'],
+    [IS_MAC ? 'Ctrl+Z / Ctrl+Shift+Z' : 'Ctrl+Z / Ctrl+Y', 'Undo / Redo'],
+    ['Ctrl+P', 'Export the episode as PDF'],
+    ['Ctrl+N / Ctrl+O', 'New / Open project'],
+  ];
+  showModal(
+    'Keyboard shortcuts',
+    h(
+      'table',
+      { class: 'shortcuts' },
+      rows.map(([k, v]) =>
+        v == null
+          ? h('tr', null, h('th', { colspan: '2' }, k))
+          : h('tr', null, h('td', null, h('kbd', null, keys(k))), h('td', null, v)),
+      ),
+    ),
+  );
+}
+
+// -------------------------------------------------------------- projects --
+
+function loadProject(path, text) {
+  let project;
+  try {
+    project = normalize(JSON.parse(text));
+  } catch (err) {
+    alert(`Couldn't open ${path}.\n\n${err.message}`);
+    return false;
+  }
+  state.project = project;
+  state.path = path;
+  state.status = 'saved';
+  state.ui.episodeId = null;
+  state.ui.characterId = null;
+  state.ui.locationId = null;
+  state.ui.activeSceneId = null;
+  state.ui.insertAfter = null;
+  state.ui.draft = '';
+  state.ui.expanded = new Set(project.episodes[0] ? [project.episodes[0].id] : []);
+  resetHistory();
+  lastViewKey = null;
+  renderAll();
+  return true;
+}
+
+async function openProject() {
+  flushSync();
+  await saveNow();
+  const result = await window.scripto.open();
+  if (!result) return;
+  if (loadProject(result.path, result.data)) await window.scripto.adopt(result.path);
+}
+
+async function newProjectFlow() {
+  flushSync();
+  await saveNow();
+  const fresh = newProject();
+  const path = await window.scripto.saveAs(JSON.stringify(fresh, null, 2), {
+    title: 'Create New Project',
+    name: 'New Series',
+  });
+  if (!path) return;
+  loadProject(path, JSON.stringify(fresh));
+  state.ui.section = 'series';
+  state.ui.seriesPage = 'overview';
+  state.ui.focus = { key: 'series-title', caret: 'all' };
+  renderAll();
+  document.querySelector('[data-fkey="series-title"]')?.select();
+}
+
+async function saveAs() {
+  const path = await window.scripto.saveAs(serialize(), { name: state.project.series.title });
+  if (!path) return;
+  state.path = path;
+  state.status = 'saved';
+  renderStatus();
+  toast(`Saved as ${path.split(/[\\/]/).pop()}`);
+}
+
+function withEpisode(fn) {
+  const ep = currentEpisode();
+  if (ep) fn(ep);
+  else toast('Open an episode first.');
+}
+
+// ------------------------------------------------------- commands & keys --
+
+function handleUndoRedo(which) {
+  const el = document.activeElement;
+  if (isTextField(el)) document.execCommand(which);
+  else if (!(which === 'undo' ? undo() : redo())) toast(which === 'undo' ? 'Nothing to undo' : 'Nothing to redo');
+}
+
+function handleMenu(action) {
+  if (!state.project) return;
+  if (action.startsWith('section:')) {
+    state.ui.section = action.slice(8);
+    state.ui.sidebar = true;
+    renderAll();
+    return;
+  }
+  switch (action) {
+    case 'new': return newProjectFlow();
+    case 'open': return openProject();
+    case 'saveAs': return saveAs();
+    case 'exportFountain': return withEpisode(exportFountain);
+    case 'exportPdf': return withEpisode(exportPdf);
+    case 'undo': return handleUndoRedo('undo');
+    case 'redo': return handleUndoRedo('redo');
+    case 'toggleSidebar':
+      state.ui.sidebar = !state.ui.sidebar;
+      return renderAll();
+    case 'shortcuts': return showShortcuts();
+    default: return undefined;
+  }
+}
+
+document.addEventListener('keydown', (e) => {
+  const mod = e.ctrlKey || e.metaKey;
+  if (!mod || e.altKey) return;
+  const k = e.key.toLowerCase();
+  if (k === 'enter' && state.ui.section === 'episodes') {
+    e.preventDefault();
+    focusComposer();
+    return;
+  }
+  if (isTextField(document.activeElement)) return; // Text fields keep their own undo.
+  if (k === 'z' && !e.shiftKey) {
+    e.preventDefault();
+    handleUndoRedo('undo');
+  } else if (k === 'y' || (k === 'z' && e.shiftKey)) {
+    e.preventDefault();
+    handleUndoRedo('redo');
+  }
+});
+
+window.addEventListener('beforeunload', flushSync);
+window.scripto.onMenu(handleMenu);
+
+// ------------------------------------------------------------------ boot --
+
+async function init() {
+  const initial = await window.scripto.loadInitial();
+  if (initial.data != null) {
+    if (!loadProject(initial.path, initial.data)) {
+      // Leave the unreadable file alone; work on a fresh project until Save As.
+      state.project = newProject();
+      state.path = null;
+      state.status = 'unsaved';
+      renderAll();
+    }
+    return;
+  }
+  // First run: start with a small sample so there's something to play with.
+  loadProject(initial.path, JSON.stringify(sampleProject()));
+  await saveNow();
+}
+
+init().catch((err) => {
+  console.error(err);
+  document.body.textContent = `Scripto failed to start: ${err.message}`;
+});
