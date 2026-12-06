@@ -1,0 +1,368 @@
+// Browser stand-in for the Electron bridge in preload.js, so the same app runs as a
+// web app (iPad, any browser). In Electron, preload.js has already defined
+// window.scripto and this file does nothing.
+//
+// Projects live in this browser's localStorage, one entry per project name. Files
+// come in through Open › Import and go out through Download / Share.
+
+import { h, icon, iconButton, showModal, toast } from './dom.js';
+import { state } from './store.js';
+
+const FILE_PREFIX = 'scripto.file:';
+const INDEX_KEY = 'scripto.files';
+const LAST_KEY = 'scripto.lastFile';
+const DEFAULT_FILE = 'My Series.scripto';
+
+const isTouch = matchMedia('(hover: none) and (pointer: coarse)').matches;
+
+// ------------------------------------------------------------- storage --
+
+function readIndex() {
+  try {
+    return JSON.parse(localStorage.getItem(INDEX_KEY)) || {};
+  } catch {
+    return {};
+  }
+}
+
+function writeIndex(index) {
+  localStorage.setItem(INDEX_KEY, JSON.stringify(index));
+}
+
+const readFile = (file) => localStorage.getItem(FILE_PREFIX + file);
+
+function writeFile(file, data) {
+  localStorage.setItem(FILE_PREFIX + file, data); // Throws when storage is full.
+  const index = readIndex();
+  index[file] = { modified: Date.now() };
+  writeIndex(index);
+}
+
+function deleteFile(file) {
+  localStorage.removeItem(FILE_PREFIX + file);
+  const index = readIndex();
+  delete index[file];
+  writeIndex(index);
+}
+
+const exists = (file) => readFile(file) != null;
+
+/** Strip characters that would confuse the status bar or a download name. */
+function safeName(name, fallback) {
+  const cleaned = String(name || '').replace(/[\\/:*?"<>|]+/g, '').trim();
+  return cleaned || fallback;
+}
+
+const toFile = (name) => `${safeName(name, 'My Series').replace(/\.scripto$/i, '')}.scripto`;
+
+// ------------------------------------------------------------- outbound --
+
+/**
+ * Hand a file to the user: the share sheet on a touch device (Save to Files,
+ * AirDrop, Mail…), a normal download elsewhere. Returns the file name, or null
+ * if the user cancelled. Call it straight from a tap so the share sheet is allowed.
+ */
+async function deliver(fileName, content, type) {
+  const blob = new Blob([content], { type });
+  if (isTouch && navigator.canShare) {
+    const file = new File([blob], fileName, { type });
+    if (navigator.canShare({ files: [file] })) {
+      try {
+        await navigator.share({ files: [file] });
+        return fileName;
+      } catch (err) {
+        if (err.name === 'AbortError') return null;
+        console.warn('Share failed, downloading instead:', err);
+      }
+    }
+  }
+  const url = URL.createObjectURL(blob);
+  const a = h('a', { href: url, download: fileName, style: { display: 'none' } });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  return fileName;
+}
+
+/** Print one episode on its own (Safari's print sheet can save it as a PDF). */
+function printHtml(name, html) {
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const css = [...doc.querySelectorAll('style')]
+    .map((s) => s.textContent)
+    .join('\n')
+    .replace(/(^|\})\s*body\s*\{/g, '$1 #print-root {');
+
+  const style = h('style', null, `@page { size: letter; margin: 1in 1in 1in 1.5in; }\n${css}`);
+  const root = h('div', { id: 'print-root' });
+  root.append(...[...doc.body.childNodes].map((n) => document.importNode(n, true)));
+  document.head.append(style);
+  document.body.append(root);
+  document.body.classList.add('printing');
+
+  // Safari names the PDF after the page title.
+  const title = document.title;
+  document.title = name;
+  const cleanup = () => {
+    document.title = title;
+    document.body.classList.remove('printing');
+    root.remove();
+    style.remove();
+    window.removeEventListener('afterprint', cleanup);
+  };
+  window.addEventListener('afterprint', cleanup);
+  window.print();
+  // Some browsers never send afterprint; the print sheet has captured the page by now.
+  setTimeout(cleanup, 1000);
+}
+
+// -------------------------------------------------------------- inbound --
+
+function pickFile() {
+  return new Promise((resolve) => {
+    // No `accept` filter: iPadOS greys out .scripto files it doesn't recognise.
+    const input = h('input', { type: 'file', style: { display: 'none' } });
+    input.addEventListener('change', async () => {
+      const file = input.files?.[0];
+      input.remove();
+      if (!file) return resolve(null);
+      resolve({ name: file.name, text: await file.text() });
+    });
+    input.addEventListener('cancel', () => {
+      input.remove();
+      resolve(null);
+    });
+    document.body.append(input);
+    input.click();
+  });
+}
+
+/** Store an imported file under its own name, asking before replacing one. */
+function storeImport(name, text) {
+  let file = toFile(name);
+  if (exists(file) && !confirm(`Replace “${file}” in this browser with the file you picked?\n\nCancel keeps both.`)) {
+    const base = file.replace(/\.scripto$/, '');
+    let n = 2;
+    while (exists(`${base} ${n}.scripto`)) n += 1;
+    file = `${base} ${n}.scripto`;
+  }
+  writeFile(file, text);
+  return file;
+}
+
+function formatWhen(ms) {
+  if (!ms) return '';
+  const d = new Date(ms);
+  const today = new Date().toDateString() === d.toDateString();
+  return today
+    ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+    : d.toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+function openDialog() {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (value) => {
+      if (done) return;
+      done = true;
+      close();
+      resolve(value);
+    };
+
+    const list = h('div', { class: 'project-list' });
+    const fill = () => {
+      const index = readIndex();
+      const files = Object.keys(index)
+        .filter(exists)
+        .sort((a, b) => (index[b].modified || 0) - (index[a].modified || 0));
+      list.replaceChildren(
+        ...(files.length
+          ? files.map((file) =>
+              h(
+                'div',
+                { class: `project-row${file === state.path ? ' current' : ''}` },
+                h(
+                  'button',
+                  {
+                    class: 'project-open',
+                    type: 'button',
+                    onclick: () => finish({ path: file, data: readFile(file) }),
+                  },
+                  icon('notes', 16),
+                  h('span', { class: 'project-name' }, file.replace(/\.scripto$/, '')),
+                  h('span', { class: 'project-when' }, file === state.path ? 'open now' : formatWhen(index[file].modified)),
+                ),
+                file === state.path
+                  ? null
+                  : iconButton('trash', `Delete ${file} from this browser`, () => {
+                      if (!confirm(`Delete “${file}” from this browser?\n\nThis can't be undone. Download a copy first if you might want it.`)) return;
+                      deleteFile(file);
+                      fill();
+                    }, 'danger'),
+              ),
+            )
+          : [h('div', { class: 'muted' }, 'No projects in this browser yet.')]),
+      );
+    };
+    fill();
+
+    const body = h(
+      'div',
+      null,
+      list,
+      h(
+        'div',
+        { class: 'project-foot' },
+        h(
+          'button',
+          {
+            class: 'btn',
+            type: 'button',
+            onclick: async () => {
+              const picked = await pickFile();
+              if (!picked) return;
+              try {
+                JSON.parse(picked.text);
+              } catch {
+                alert(`“${picked.name}” isn't a Scripto project file.`);
+                return;
+              }
+              const file = storeImport(picked.name, picked.text);
+              finish({ path: file, data: picked.text });
+            },
+          },
+          'Import a .scripto file…',
+        ),
+        h('span', { class: 'muted small' }, 'Projects are kept in this browser on this device.'),
+      ),
+    );
+    const close = showModal('Open Project', body, { onClose: () => finish(null) });
+  });
+}
+
+// ---------------------------------------------------------------- menu --
+
+let menuCallback = () => {};
+
+const SHORTCUTS = {
+  n: 'new',
+  o: 'open',
+  p: 'exportPdf',
+  b: 'toggleSidebar',
+  1: 'section:series',
+  2: 'section:characters',
+  3: 'section:locations',
+  4: 'section:episodes',
+};
+
+function onShortcut(e) {
+  if (e.key === 'F1') {
+    e.preventDefault();
+    menuCallback('shortcuts');
+    return;
+  }
+  if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+  const k = e.key.toLowerCase();
+  const action = k === 's' && e.shiftKey ? 'saveAs' : e.shiftKey ? null : SHORTCUTS[k];
+  if (!action) return;
+  e.preventDefault();
+  menuCallback(action);
+}
+
+// -------------------------------------------------------------- iPad bits --
+
+/** Keep the app above the on-screen keyboard instead of letting Safari scroll it away. */
+function fitToKeyboard() {
+  const vv = window.visualViewport;
+  if (!vv || !isTouch) return;
+  const fit = () => {
+    document.documentElement.style.height = `${Math.round(vv.height)}px`;
+    window.scrollTo(0, 0);
+  };
+  vv.addEventListener('resize', fit);
+  fit();
+}
+
+function registerServiceWorker() {
+  if (!('serviceWorker' in navigator) || !/^https?:$/.test(location.protocol)) return;
+  navigator.serviceWorker.register('sw.js').catch((err) => console.warn('Offline support unavailable:', err));
+}
+
+// -------------------------------------------------------------- install --
+
+if (!window.scripto) {
+  window.scripto = {
+    platform: 'web',
+
+    async loadInitial() {
+      const last = localStorage.getItem(LAST_KEY);
+      for (const file of [last, DEFAULT_FILE]) {
+        if (file && exists(file)) {
+          localStorage.setItem(LAST_KEY, file);
+          return { path: file, data: readFile(file) };
+        }
+      }
+      localStorage.setItem(LAST_KEY, DEFAULT_FILE);
+      return { path: DEFAULT_FILE, data: null };
+    },
+
+    async save(file, data) {
+      writeFile(file, data);
+      return true;
+    },
+
+    saveSync(file, data) {
+      try {
+        writeFile(file, data);
+        return true;
+      } catch (err) {
+        console.error('Save failed:', err);
+        return false;
+      }
+    },
+
+    open: openDialog,
+
+    async adopt(file) {
+      localStorage.setItem(LAST_KEY, file);
+      return true;
+    },
+
+    async saveAs(data, opts = {}) {
+      const answer = prompt(`${opts.title || 'Save Project As'}\n\nName:`, safeName(opts.name, 'My Series'));
+      if (answer == null) return null;
+      const file = toFile(answer);
+      if (exists(file) && file !== state.path && !confirm(`“${file}” already exists in this browser. Replace it?`)) return null;
+      writeFile(file, data);
+      localStorage.setItem(LAST_KEY, file);
+      return file;
+    },
+
+    exportText({ name, content, extension }) {
+      return deliver(`${safeName(name, 'Episode')}.${extension}`, content, 'text/plain');
+    },
+
+    async exportPdf({ name, html }) {
+      printHtml(safeName(name, 'Episode'), html);
+      return null; // The print sheet does the saving; nothing to announce.
+    },
+
+    /** Web only: hand the whole project to the user as a .scripto file. */
+    download(fileName, content) {
+      return deliver(fileName, content, 'application/json');
+    },
+
+    onMenu(callback) {
+      menuCallback = callback;
+      document.addEventListener('keydown', onShortcut);
+    },
+  };
+
+  // Ask Safari not to clear this site's storage when space runs low.
+  navigator.storage?.persist?.().catch(() => {});
+  fitToKeyboard();
+  registerServiceWorker();
+  window.addEventListener('storage', (e) => {
+    if (e.key === FILE_PREFIX + state.path) toast('This project changed in another tab. Reload to see it.');
+  });
+}

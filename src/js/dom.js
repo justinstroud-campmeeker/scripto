@@ -54,6 +54,7 @@ const ICONS = {
   scene: '<path d="M3 5h18M3 12h18M3 19h12"/>',
   location: '<path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>',
   user: '<circle cx="12" cy="8" r="4"/><path d="M4 21v-1a7 7 0 0 1 7-7h2a7 7 0 0 1 7 7v1"/>',
+  menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
 };
 
 export function icon(name, size = 16) {
@@ -78,7 +79,7 @@ let openMenu = null;
 export function closeMenu() {
   if (!openMenu) return;
   openMenu.el.remove();
-  document.removeEventListener('mousedown', openMenu.onDown, true);
+  document.removeEventListener('pointerdown', openMenu.onDown, true);
   document.removeEventListener('keydown', openMenu.onKey, true);
   const { returnFocus } = openMenu;
   openMenu = null;
@@ -140,7 +141,8 @@ export function showMenu(anchor, items, { returnFocus } = {}) {
       buttons[(next + buttons.length) % buttons.length]?.focus();
     }
   };
-  document.addEventListener('mousedown', onDown, true);
+  // pointerdown, not mousedown: Safari on iPad skips mouse events for taps on plain areas.
+  document.addEventListener('pointerdown', onDown, true);
   document.addEventListener('keydown', onKey, true);
   openMenu = { el, onDown, onKey, returnFocus };
 }
@@ -180,10 +182,15 @@ export function toast(message, action) {
 
 // ------------------------------------------------------------------ modal --
 
-export function showModal(title, body) {
+/** Returns a function that closes the dialog. onClose runs however it closes. */
+export function showModal(title, body, { onClose } = {}) {
+  let open = true;
   const close = () => {
+    if (!open) return;
+    open = false;
     overlay.remove();
     document.removeEventListener('keydown', onKey, true);
+    onClose?.();
   };
   const onKey = (e) => {
     if (e.key === 'Escape') {
@@ -193,7 +200,7 @@ export function showModal(title, body) {
   };
   const overlay = h(
     'div',
-    { class: 'overlay', onmousedown: (e) => e.target === overlay && close() },
+    { class: 'overlay', onpointerdown: (e) => e.target === overlay && close() },
     h(
       'div',
       { class: 'modal', role: 'dialog', 'aria-label': title },
@@ -204,6 +211,7 @@ export function showModal(title, body) {
   document.body.append(overlay);
   document.addEventListener('keydown', onKey, true);
   overlay.querySelector('.icon-btn')?.focus();
+  return close;
 }
 
 export function isTextField(el) {

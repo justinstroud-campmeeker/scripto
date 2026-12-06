@@ -758,3 +758,63 @@ kbd {
 }
 .shortcuts td { padding: 5px 0; border-top: 1px solid var(--border); }
 .shortcuts td:first-child { width: 45%; }
+
+/* ----------------------------------------------- web app: open dialog -- */
+
+.project-list { display: flex; flex-direction: column; gap: 2px; margin: 8px 0 16px; }
+.project-row { display: flex; align-items: center; gap: 4px; border-radius: var(--radius); }
+.project-row:hover { background: var(--bg-hover); }
+.project-row.current .project-name { color: var(--accent); }
+.project-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+  color: var(--muted);
+}
+.project-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-strong); }
+.project-when { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.project-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; }
+.small { font-size: 12px; }
+
+/* --------------------------------------------------- narrow windows -- */
+/* An iPad in portrait is about 820px wide. */
+
+@media (max-width: 900px) {
+  #app { grid-template-columns: 48px 220px 1fr; }
+  .doc { padding: 28px 20px 64px; }
+  .script { padding: 24px 12px 40px; }
+  .line { grid-template-columns: 104px 1fr auto; gap: 6px; }
+  .line.insert-point::after { left: 114px; }
+  .composer { padding: 10px 12px; }
+}
+
+/* ---------------------------------------------------- touch screens -- */
+
+@media (hover: none) and (pointer: coarse) {
+  html { -webkit-text-size-adjust: 100%; }
+  * { -webkit-tap-highlight-color: transparent; }
+  /* No hover to reveal row buttons, so keep them visible but quiet. */
+  .row-actions { opacity: 0.5; }
+  .icon-btn { width: 34px; height: 34px; }
+  .tree-row { min-height: 38px; }
+  .chip { height: 34px; }
+  .menu-item { padding: 10px 12px; }
+  .btn { padding: 8px 16px; }
+}
+
+/* -------------------------------------------------------------- print -- */
+/* The web app prints one episode by placing it in #print-root (see platform-web.js). */
+
+#print-root { display: none; }
+@media print {
+  html, body.printing { height: auto !important; overflow: visible; background: #fff; color: #000; display: block; color-scheme: light; }
+  body.printing > :not(#print-root) { display: none !important; }
+  body.printing #print-root { display: block; }
+}

@@ -1,4 +1,4 @@
-import { h, icon, isTextField, showModal, toast, closeMenu, keys, IS_MAC } from './dom.js';
+import { h, icon, isTextField, showModal, showMenu, toast, closeMenu, keys, IS_MAC } from './dom.js';
 import {
   state, setHooks, fixUi, normalize, newProject, sampleProject, serialize,
   resetHistory, saveNow, flushSync, undo, redo, currentEpisode, episodeStats,
@@ -17,6 +17,9 @@ const els = {
   editor: document.getElementById('editor'),
   status: document.getElementById('status'),
 };
+
+// In a browser (the iPad web app) there is no menu bar, so the app draws its own menu.
+const IS_WEB = window.scripto.platform === 'web';
 
 const SECTIONS = [
   { id: 'series', label: 'Series', icon: 'series' },
@@ -76,7 +79,32 @@ function renderActivity() {
       { class: 'act', type: 'button', title: 'Keyboard shortcuts (F1)', 'aria-label': 'Keyboard shortcuts', onclick: showShortcuts },
       icon('keyboard', 22),
     ),
+    IS_WEB
+      ? h(
+          'button',
+          { class: 'act', type: 'button', title: 'Menu', 'aria-label': 'Menu', onclick: (e) => showWebMenu(e.currentTarget) },
+          icon('menu', 22),
+        )
+      : null,
   );
+}
+
+/** The browser version's stand-in for the File and Edit menus. */
+function showWebMenu(anchor) {
+  showMenu(anchor, [
+    { label: 'New Project…', hint: keys('Ctrl+N'), action: () => handleMenu('new') },
+    { label: 'Open Project…', hint: keys('Ctrl+O'), action: () => handleMenu('open') },
+    { label: 'Save Project As…', hint: keys('Ctrl+Shift+S'), action: () => handleMenu('saveAs') },
+    { label: 'Download Project File', action: () => handleMenu('downloadProject') },
+    '-',
+    { label: 'Export Episode as Fountain…', action: () => handleMenu('exportFountain') },
+    { label: 'Print / Save Episode as PDF…', hint: keys('Ctrl+P'), action: () => handleMenu('exportPdf') },
+    '-',
+    { label: 'Undo', hint: keys('Ctrl+Z'), action: () => handleMenu('undo') },
+    { label: 'Redo', hint: keys(IS_MAC ? 'Ctrl+Shift+Z' : 'Ctrl+Y'), action: () => handleMenu('redo') },
+    '-',
+    { label: 'Keyboard Shortcuts', hint: 'F1', action: () => handleMenu('shortcuts') },
+  ]);
 }
 
 function renderEditor() {
@@ -106,7 +134,7 @@ function renderStatus() {
     pending: 'Saving…',
     saving: 'Saving…',
     error: 'Save failed',
-    unsaved: 'Not saved: use File › Save Project As…',
+    unsaved: `Not saved: use ${IS_WEB ? 'Menu' : 'File'} › Save Project As…`,
   };
   const ep = currentEpisode();
   let info = null;
@@ -272,6 +300,19 @@ async function saveAs() {
   toast(`Saved as ${path.split(/[\\/]/).pop()}`);
 }
 
+/** Web only: give the user the .scripto file, to back up or move to another device. */
+async function downloadProject() {
+  flushSync();
+  const name = `${state.path ? state.path.replace(/\.scripto$/, '') : state.project.series.title.trim() || 'My Series'}.scripto`;
+  try {
+    const file = await window.scripto.download(name, serialize());
+    if (file) toast(`Downloaded ${file}`);
+  } catch (err) {
+    console.error(err);
+    toast('Download failed.');
+  }
+}
+
 function withEpisode(fn) {
   const ep = currentEpisode();
   if (ep) fn(ep);
@@ -298,6 +339,7 @@ function handleMenu(action) {
     case 'new': return newProjectFlow();
     case 'open': return openProject();
     case 'saveAs': return saveAs();
+    case 'downloadProject': return downloadProject();
     case 'exportFountain': return withEpisode(exportFountain);
     case 'exportPdf': return withEpisode(exportPdf);
     case 'undo': return handleUndoRedo('undo');
@@ -330,6 +372,9 @@ document.addEventListener('keydown', (e) => {
 });
 
 window.addEventListener('beforeunload', flushSync);
+// iPadOS often suspends a web app without beforeunload, so also save when it's hidden.
+window.addEventListener('pagehide', flushSync);
+document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && flushSync());
 window.scripto.onMenu(handleMenu);
 
 // ------------------------------------------------------------------ boot --

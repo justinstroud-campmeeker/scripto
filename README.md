@@ -26,6 +26,33 @@ npm start
 On a Mac, shortcuts use ⌘ where this guide says Ctrl, and ⌥ (Option) where it says Alt.
 Redo is ⌘⇧Z.
 
+## Run on an iPad (web app)
+
+The same app runs in Safari as a web app. GitHub Pages hosts it straight from `src/`:
+`.github/workflows/pages.yml` publishes it on every push to `main`. One-time setup: on GitHub, open
+the repo's **Settings › Pages** and set **Source** to **GitHub Actions**. The app then lives at
+`https://<your-user>.github.io/scripto/`.
+
+On the iPad, open that address in Safari, tap **Share › Add to Home Screen**, and launch Scripto
+from the home screen. It opens full screen and works offline after the first launch.
+
+How it differs from the desktop app:
+
+- **Projects are kept in Safari's storage on that iPad**, not as files. Use the **☰ menu** at the
+  bottom left for New, Open, Save As, export, and undo/redo on a touch screen.
+- **Download Project File** sends the `.scripto` file to the share sheet (Save to Files, AirDrop,
+  Mail). Do this now and then as a backup: deleting the home-screen app, or clearing Safari's
+  website data, deletes the projects stored there.
+- **Open Project › Import a .scripto file…** brings in a file from the desktop app or Files.
+  To move work back to the desktop, download it on the iPad and open it with **File › Open Project…**.
+- **Print / Save Episode as PDF…** opens the print sheet. To save a PDF, tap the share button
+  in the print options and choose **Save to Files**.
+- With a keyboard attached, the shortcuts work as in this guide (⌘ for Ctrl, ⌥ for Alt).
+
+To try the web app on this computer, or on a tablet on the same Wi-Fi, run `npm run web` and open
+the address it prints. Over plain http, Add to Home Screen and offline mode won't work; that needs
+the https GitHub Pages address.
+
 ## Build
 
 Builds use [electron-builder](https://www.electron.build) and land in `dist/`. Build each
@@ -107,5 +134,8 @@ that other screenwriting apps can open.
 
 - `main.js`: window, menu, file dialogs, saving and export
 - `preload.js`: the small API the page uses to talk to `main.js`
+- `src/js/platform-web.js`: the same API for the web app, on browser storage;
+  `src/sw.js` and `src/manifest.webmanifest` make it installable and offline
+- `scripts/`: `serve-web.mjs` (`npm run web`), and `make-icons.mjs`, which draws `src/icons/`
 - `src/`: the page (no framework): `js/store.js` holds state, undo and autosave;
   `js/views/` has the Series, Characters, Locations and script screens
