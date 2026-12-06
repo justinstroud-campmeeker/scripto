@@ -23,7 +23,36 @@ npm install
 npm start
 ```
 
-To build a real app you can keep in Applications, run this **on the Mac**:
+On a Mac, shortcuts use ⌘ where this guide says Ctrl, and ⌥ (Option) where it says Alt.
+Redo is ⌘⇧Z.
+
+## Build
+
+Builds use [electron-builder](https://www.electron.build) and land in `dist/`. Build each
+platform **on that platform**: the Windows build on Windows, the Mac build on a Mac.
+Run `npm install` first if you haven't. The version in the file names comes from `version` in
+`package.json`, so bump it there before building a release.
+
+### Windows (x64)
+
+```
+npm run dist:win
+```
+
+This writes two files to `dist/`:
+
+- `Scripto Setup <version>.exe`: an installer. It asks where to install and adds Start menu and
+  desktop shortcuts.
+- `Scripto <version>.exe`: a portable app that runs without installing, for example from a
+  USB stick.
+
+`dist/win-unpacked/` holds the unpacked app, and you can run `Scripto.exe` from there to check
+a build quickly.
+
+The build isn't code-signed, so Windows SmartScreen may say "Windows protected your PC" the first
+time. Click **More info**, then **Run anyway**.
+
+### Mac (Apple Silicon)
 
 ```
 npm run dist:mac
@@ -38,9 +67,6 @@ download flag and give it a local signature:
 xattr -cr /Applications/Scripto.app
 codesign --force --deep -s - /Applications/Scripto.app
 ```
-
-On a Mac, shortcuts use ⌘ where this guide says Ctrl, and ⌥ (Option) where it says Alt.
-Redo is ⌘⇧Z.
 
 ## Locations
 
