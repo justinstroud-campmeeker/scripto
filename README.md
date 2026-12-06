@@ -40,11 +40,11 @@ How it differs from the desktop app:
 
 - **Projects are kept in Safari's storage on that iPad**, not as files. Use the **☰ menu** at the
   bottom left for New, Open, Save As, export, and undo/redo on a touch screen.
-- **Download Project File** sends the `.scripto` file to the share sheet (Save to Files, AirDrop,
-  Mail). Do this now and then as a backup: deleting the home-screen app, or clearing Safari's
-  website data, deletes the projects stored there.
+- **Share Project File…** opens the share sheet with the `.scripto` file: Mail, Messages and
+  AirDrop to send it to someone, or Save to Files. Save a copy to Files now and then as a backup:
+  deleting the home-screen app, or clearing Safari's website data, deletes the projects stored there.
 - **Open Project › Import a .scripto file…** brings in a file from the desktop app or Files.
-  To move work back to the desktop, download it on the iPad and open it with **File › Open Project…**.
+  To move work back to the desktop, share it from the iPad and open it with **File › Open Project…**.
 - **Print / Save Episode as PDF…** opens the print sheet. To save a PDF, tap the share button
   in the print options and choose **Save to Files**.
 - With a keyboard attached, the shortcuts work as in this guide (⌘ for Ctrl, ⌥ for Alt).
@@ -52,6 +52,22 @@ How it differs from the desktop app:
 To try the web app on this computer, or on a tablet on the same Wi-Fi, run `npm run web` and open
 the address it prints. Over plain http, Add to Home Screen and offline mode won't work; that needs
 the https GitHub Pages address.
+
+## Sharing a project with a collaborator
+
+A project is one `.scripto` file, so send it like any attachment.
+
+- **Sending from the iPad web app:** ☰ › **Share Project File…**, then pick Mail, Messages or
+  AirDrop. In a desktop browser the menu also has **Download Project File**; attach that file.
+- **Sending from the desktop app:** **File › Save Project As…** writes the file wherever you like;
+  attach it from there. Keep working in the saved copy, or in the original: both are complete.
+- **Opening one you received, on an iPad:** save the attachment to Files, then in Scripto choose
+  ☰ › **Open Project…** › **Import a .scripto file…**. If you already have a project with that name,
+  Scripto asks whether to replace it with the new copy or keep both.
+- **Opening one on the desktop:** **File › Open Project…**.
+
+Sharing sends a copy. Edits don't sync, so take turns: one person edits, then sends the file
+back.
 
 ## Build
 

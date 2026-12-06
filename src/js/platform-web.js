@@ -57,32 +57,69 @@ const toFile = (name) => `${safeName(name, 'My Series').replace(/\.scripto$/i, '
 
 // ------------------------------------------------------------- outbound --
 
-/**
- * Hand a file to the user: the share sheet on a touch device (Save to Files,
- * AirDrop, Mail…), a normal download elsewhere. Returns the file name, or null
- * if the user cancelled. Call it straight from a tap so the share sheet is allowed.
- */
-async function deliver(fileName, content, type) {
-  const blob = new Blob([content], { type });
-  if (isTouch && navigator.canShare) {
-    const file = new File([blob], fileName, { type });
-    if (navigator.canShare({ files: [file] })) {
-      try {
-        await navigator.share({ files: [file] });
-        return fileName;
-      } catch (err) {
-        if (err.name === 'AbortError') return null;
-        console.warn('Share failed, downloading instead:', err);
-      }
+// Types to offer the share sheet, best first. Safari takes JSON; Chrome only shares
+// a short list of types, which includes text/plain. The file name is kept either way.
+const PROJECT_TYPES = ['application/json', 'text/plain'];
+
+/** A shareable File for this content, or null if this browser can't share files. */
+function shareableFile(fileName, content, types) {
+  if (typeof navigator.share !== 'function' || typeof navigator.canShare !== 'function') return null;
+  for (const type of types) {
+    const file = new File([content], fileName, { type });
+    try {
+      if (navigator.canShare({ files: [file] })) return file;
+    } catch {
+      // Treat a throwing canShare like "no".
     }
   }
-  const url = URL.createObjectURL(blob);
+  return null;
+}
+
+/** Whether "Share" can open a share sheet with a file here. */
+const canShareFiles = () => shareableFile('Test.scripto', '{}', PROJECT_TYPES) != null;
+
+/**
+ * Open the share sheet (Mail, Messages, AirDrop, Save to Files…) with one file.
+ * Resolves to the file name, or null if the user closed the sheet. Rejects if
+ * the browser can't share files. Call it straight from a tap: browsers only
+ * open the share sheet in response to one.
+ */
+async function shareFile(fileName, content, types) {
+  const file = shareableFile(fileName, content, types);
+  if (!file) throw new Error('This browser cannot share files.');
+  try {
+    await navigator.share({ files: [file], title: fileName });
+    return fileName;
+  } catch (err) {
+    if (err.name === 'AbortError') return null;
+    throw err;
+  }
+}
+
+function download(fileName, content, type) {
+  const url = URL.createObjectURL(new Blob([content], { type }));
   const a = h('a', { href: url, download: fileName, style: { display: 'none' } });
   document.body.append(a);
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
   return fileName;
+}
+
+/**
+ * Hand a file to the user: the share sheet on a touch device (where it is also
+ * how you save to Files), a normal download elsewhere or if sharing fails.
+ * Returns the file name, or null if the user cancelled.
+ */
+async function deliver(fileName, content, types) {
+  if (isTouch && shareableFile(fileName, content, types)) {
+    try {
+      return await shareFile(fileName, content, types);
+    } catch (err) {
+      console.warn('Share failed, downloading instead:', err);
+    }
+  }
+  return download(fileName, content, types[0]);
 }
 
 /** Print one episode on its own (Safari's print sheet can save it as a PDF). */
@@ -339,7 +376,7 @@ if (!window.scripto) {
     },
 
     exportText({ name, content, extension }) {
-      return deliver(`${safeName(name, 'Episode')}.${extension}`, content, 'text/plain');
+      return deliver(`${safeName(name, 'Episode')}.${extension}`, content, ['text/plain']);
     },
 
     async exportPdf({ name, html }) {
@@ -347,9 +384,21 @@ if (!window.scripto) {
       return null; // The print sheet does the saving; nothing to announce.
     },
 
-    /** Web only: hand the whole project to the user as a .scripto file. */
+    // Web only, for sending the project to a collaborator or another device.
+
+    /** True when Share can open a share sheet; false means downloads only. */
+    canShare: canShareFiles(),
+    /** On a touch device Share is also how you save to Files, so there's no separate Download. */
+    isTouch,
+
+    /** The project as a .scripto file in the share sheet. Rejects if sharing isn't possible. */
+    share(fileName, content) {
+      return shareFile(fileName, content, PROJECT_TYPES);
+    },
+
+    /** The project as a .scripto file in the downloads folder. */
     download(fileName, content) {
-      return deliver(fileName, content, 'application/json');
+      return deliver(fileName, content, PROJECT_TYPES);
     },
 
     onMenu(callback) {

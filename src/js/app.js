@@ -91,11 +91,14 @@ function renderActivity() {
 
 /** The browser version's stand-in for the File and Edit menus. */
 function showWebMenu(anchor) {
+  const { canShare, isTouch } = window.scripto;
   showMenu(anchor, [
     { label: 'New Project…', hint: keys('Ctrl+N'), action: () => handleMenu('new') },
     { label: 'Open Project…', hint: keys('Ctrl+O'), action: () => handleMenu('open') },
     { label: 'Save Project As…', hint: keys('Ctrl+Shift+S'), action: () => handleMenu('saveAs') },
-    { label: 'Download Project File', action: () => handleMenu('downloadProject') },
+    // On a touch screen the share sheet is also where Save to Files lives, so one item does both.
+    canShare ? { label: 'Share Project File…', action: () => handleMenu('shareProject') } : null,
+    !canShare || !isTouch ? { label: 'Download Project File', action: () => handleMenu('downloadProject') } : null,
     '-',
     { label: 'Export Episode as Fountain…', action: () => handleMenu('exportFountain') },
     { label: 'Print / Save Episode as PDF…', hint: keys('Ctrl+P'), action: () => handleMenu('exportPdf') },
@@ -104,7 +107,7 @@ function showWebMenu(anchor) {
     { label: 'Redo', hint: keys(IS_MAC ? 'Ctrl+Shift+Z' : 'Ctrl+Y'), action: () => handleMenu('redo') },
     '-',
     { label: 'Keyboard Shortcuts', hint: 'F1', action: () => handleMenu('shortcuts') },
-  ]);
+  ].filter(Boolean));
 }
 
 function renderEditor() {
@@ -300,10 +303,35 @@ async function saveAs() {
   toast(`Saved as ${path.split(/[\\/]/).pop()}`);
 }
 
+const projectFileName = () =>
+  `${state.path ? state.path.replace(/\.scripto$/, '') : state.project.series.title.trim() || 'My Series'}.scripto`;
+
+/**
+ * Web only: send the .scripto file to a collaborator (Mail, Messages, AirDrop…).
+ * Runs straight from the menu tap, with no waiting first, or the browser refuses
+ * to open the share sheet.
+ */
+async function shareProject() {
+  flushSync();
+  const name = projectFileName();
+  try {
+    await window.scripto.share(name, serialize());
+  } catch (err) {
+    console.warn('Share failed, downloading instead:', err);
+    try {
+      const file = await window.scripto.download(name, serialize());
+      if (file) toast(`Couldn't open the share sheet, so ${file} was downloaded. Attach it to a message to send it.`);
+    } catch (err2) {
+      console.error(err2);
+      toast('Share failed.');
+    }
+  }
+}
+
 /** Web only: give the user the .scripto file, to back up or move to another device. */
 async function downloadProject() {
   flushSync();
-  const name = `${state.path ? state.path.replace(/\.scripto$/, '') : state.project.series.title.trim() || 'My Series'}.scripto`;
+  const name = projectFileName();
   try {
     const file = await window.scripto.download(name, serialize());
     if (file) toast(`Downloaded ${file}`);
@@ -339,6 +367,7 @@ function handleMenu(action) {
     case 'new': return newProjectFlow();
     case 'open': return openProject();
     case 'saveAs': return saveAs();
+    case 'shareProject': return shareProject();
     case 'downloadProject': return downloadProject();
     case 'exportFountain': return withEpisode(exportFountain);
     case 'exportPdf': return withEpisode(exportPdf);
