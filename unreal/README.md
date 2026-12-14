@@ -22,7 +22,8 @@ joe: Not much mike
 
 | Cue | Does |
 | --- | --- |
-| `[actor:x] … [anim:y]` | Character x plays animation y from here, looping, until their next `[anim:…]` |
+| `[actor:x] … [anim:y]` | Character x plays animation y once, from here, then goes back to their idle |
+| `[actor:x] … [anim:y,z]` | Character x plays y, then z, once each, crossfading from one to the next |
 | `[actor:camera][lookat][actor:x]` | Cut to a camera on x (a character or another mapped actor). Holds until the next camera cue |
 | `[actor:x][lookat][actor:y]` | Character x turns to face y |
 | `[audio:name]` in a line of dialogue | Use that Sound asset (its name, or a path) instead of a placeholder. The line lasts as long as the sound, and everything after it moves to fit |
@@ -93,13 +94,20 @@ sequence to another folder first.
 
 - **Characters** are spawnables, placed at their mark with its yaw. An unmapped or missing
   asset becomes a grey cylinder placeholder, so the blocking still reads.
-- **Animations** are sections on a Skeletal Animation track. A character plays their cued
-  `[anim:…]` only while the camera is on them **and** it's their turn to speak. The rest of
-  the time they play their idle:
-  - the sitting idle if their latest cued animation's name says sitting (`sit`, `sitting`,
-    `seated`, `sit_down`), the standing idle otherwise. Before their first cue, the first cue's
-    posture counts, so someone who starts the scene `sitting_at_bar` idles sitting from frame 0;
-  - with no idle set for that posture, the cued animation carries on instead.
+- **Animations** are sections on a Skeletal Animation track. A cued `[anim:…]` plays once,
+  from its cue, as long as the animation is (the importer reads each one's length). With
+  several (`[anim:a,b]`) they play one after the other. Then the character loops their idle
+  until their next cue. Speaking doesn't animate anyone: a character who needs to move, while
+  talking or listening, needs an `[anim:…]` cue in a stage direction.
+  - The idle is the sitting one if the latest animation whose name says so says sitting
+    (`sit`, `sitting`, `seated`, `sit_down`), the standing one otherwise. Before their first
+    cue, the first posture any of their animations names counts, so someone who starts the
+    scene `sitting_at_bar` idles sitting from frame 0.
+  - With no idle set for that posture, they hold the last frame of their last animation.
+  - Crossfades are 0.25 s (or half the shorter animation, if that's less): each animation in
+    a chain starts 0.25 s before the previous one ends, the idle fades in over the end of the
+    last one, and a new cue fades in over whatever was playing. Feet may slide during a
+    crossfade; fix those by hand.
 - **Cameras**: one Cine Camera per subject, at a fixed distance (35 mm, about 2.3 m away)
   from the side of the other characters. All cameras stay on one side of the line between
   the first two characters (the 180-degree rule). The wide uses 24 mm. Depth of field is off.

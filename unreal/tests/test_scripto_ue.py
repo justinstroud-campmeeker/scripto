@@ -40,35 +40,73 @@ class PlanTests(unittest.TestCase):
         for (a0, a1, _), (b0, _, _) in zip(cuts, cuts[1:]):
             self.assertEqual(a1, b0)
 
-    def test_anim_spans_hold_to_scene_end_without_idles(self):
-        scene = self.plan["scenes"][0]
-        spans = planlib.anim_spans(scene, 24)
-        end = planlib.to_frame(scene["duration"], 24)
-        self.assertEqual(spans["m"], [(0, end, "sitting_at_bar_talking_to_left", "/Game/Anim/AS_SitTalkL")])
+    LENGTHS = {"/Game/Anim/AS_SitTalkL": 1.0, "/Game/Anim/AS_SitR": 1.5}
 
-    def test_idle_unless_on_camera_and_speaking(self):
+    def test_cued_anim_plays_once_then_holds_without_idles(self):
+        scene = self.plan["scenes"][0]
+        spans = planlib.anim_spans(scene, 24, lengths=self.LENGTHS)
+        end = planlib.to_frame(scene["duration"], 24)
+        S = planlib.Span
+        self.assertEqual(spans["m"], [
+            S(0, 24, "sitting_at_bar_talking_to_left", "/Game/Anim/AS_SitTalkL", "once", 0, 0),
+            S(24, end, "sitting_at_bar_talking_to_left", "/Game/Anim/AS_SitTalkL", "hold", 0, 0),
+        ])
+
+    def test_cued_anim_plays_once_then_idle_loops(self):
         scene = self.plan["scenes"][0]
         idles = {c["id"]: c["idle"] for c in self.plan["characters"]}
-        spans = planlib.anim_spans(scene, 24, idles)
+        spans = planlib.anim_spans(scene, 24, idles, self.LENGTHS)
         end = planlib.to_frame(scene["duration"], 24)
-        # Michael talks 0-1.6 s with the camera on him, then sits idle.
+        S = planlib.Span
+        # Each plays its cued animation once from the cue, whoever is speaking or on camera,
+        # then loops their sitting idle to the end, crossfading over 6 frames (0.25 s).
         self.assertEqual(spans["m"], [
-            (0, 38, "sitting_at_bar_talking_to_left", "/Game/Anim/AS_SitTalkL"),
-            (38, end, "idle_sitting", "/Game/Anim/AS_Idle_Sit_A"),
+            S(0, 24, "sitting_at_bar_talking_to_left", "/Game/Anim/AS_SitTalkL", "once", 0, 6),
+            S(18, end, "idle_sitting", "/Game/Anim/AS_Idle_Sit_A", "loop", 6, 0),
         ])
-        # Joe idles until his line (1.85-3.05 s, camera on him), then idles again.
         self.assertEqual(spans["j"], [
-            (0, 44, "idle_sitting", "/Game/Anim/AS_Idle_Sit_B"),
-            (44, 73, "sitting_at_bar_facing_right", "/Game/Anim/AS_SitR"),
-            (73, end, "idle_sitting", "/Game/Anim/AS_Idle_Sit_B"),
+            S(0, 36, "sitting_at_bar_facing_right", "/Game/Anim/AS_SitR", "once", 0, 6),
+            S(30, end, "idle_sitting", "/Game/Anim/AS_Idle_Sit_B", "loop", 6, 0),
         ])
+
+    def test_chain_plays_in_order_with_crossfades_and_a_new_cue_cuts_in(self):
+        def anim(name, posture=None):
+            return {"name": name, "asset": "/A/" + name, "posture": posture}
+
+        scene = {
+            "duration": 10.0,
+            "characters": ["m"],
+            "events": [
+                {"t": 1.0, "kind": "anim", "actor": "m", "anims": [anim("a"), anim("b", "sitting")]},
+                {"t": 3.0, "kind": "anim", "actor": "m", "anims": [anim("stand_up", "standing")]},
+            ],
+        }
+        idles = {"m": {"sitting": "/I/Sit", "standing": "/I/Stand"}}
+        lengths = {"/A/a": 1.0, "/A/b": 2.0, "/A/stand_up": 1.0}
+        S = planlib.Span
+        self.assertEqual(planlib.anim_spans(scene, 24, idles, lengths)["m"], [
+            # Before the first cue: the idle for the first posture any animation names.
+            S(0, 30, "idle_sitting", "/I/Sit", "loop", 0, 6),
+            S(24, 48, "a", "/A/a", "once", 6, 6),
+            # b starts as a ends, overlapping it by the crossfade.
+            S(42, 78, "b", "/A/b", "once", 6, 6),
+            # The cue at 3 s (frame 72) cuts b short.
+            S(72, 96, "stand_up", "/A/stand_up", "once", 6, 6),
+            # stand_up says standing: the standing idle loops from then on.
+            S(90, 240, "idle_standing", "/I/Stand", "loop", 6, 0),
+        ])
+
+    def test_version_1_anim_events_still_read(self):
+        event = {"t": 0, "kind": "anim", "actor": "m", "anim": "wave", "asset": "/Game/A/AS_Wave", "posture": None}
+        self.assertEqual(planlib.anim_chain(event), [("wave", "/Game/A/AS_Wave", None)])
+        self.assertEqual(planlib.cued_assets(self.plan["scenes"][0]), {"/Game/Anim/AS_SitTalkL", "/Game/Anim/AS_SitR"})
 
     def test_standing_idle_when_nothing_says_sitting(self):
         scene = self.plan["scenes"][1]  # no [anim:] cues at all
         idles = {c["id"]: c["idle"] for c in self.plan["characters"]}
         spans = planlib.anim_spans(scene, 24, idles)
         end = planlib.to_frame(scene["duration"], 24)
-        self.assertEqual(spans["j"], [(0, end, "idle_standing", "/Game/Anim/AS_Idle_Stand")])
+        self.assertEqual(spans["j"], [planlib.Span(0, end, "idle_standing", "/Game/Anim/AS_Idle_Stand", "loop", 0, 0)])
         self.assertEqual(spans["m"], [])  # Michael has no standing idle set
 
     def test_retime_moves_later_events(self):
@@ -79,6 +117,7 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(by_line["l6"]["t"], 1.85 + 1.4)
         self.assertEqual(out["duration"], round(scene["duration"] + 1.4, 3))
         self.assertTrue(all(e["t"] == 0 for e in out["events"] if e["kind"] == "anim"))
+        self.assertEqual(out["events"][0]["anims"], scene["events"][0]["anims"])
         self.assertEqual(scene["events"][3]["dur"], 1.6)  # the original is untouched
 
     def test_names_and_paths(self):
@@ -134,8 +173,9 @@ class AudioTests(unittest.TestCase):
 
 def fake_unreal(saved_dir, actors):
     u = mock.MagicMock(name="unreal")
-    for name in ("Blueprint", "SkeletalMesh", "AnimSequence"):
+    for name in ("Blueprint", "SkeletalMesh"):
         setattr(u, name, type(name, (), {"get_class": lambda self: mock.MagicMock()}))
+    u.AnimSequence = type("AnimSequence", (), {"get_class": lambda self: mock.MagicMock(), "get_play_length": lambda self: 1.0})
     u.SoundWave = type("SoundWave", (), {"get_duration": lambda self: 3.0})
     u.AssetRegistryHelpers.get_asset_registry.return_value.get_assets_by_path.return_value = [
         types.SimpleNamespace(
@@ -241,6 +281,25 @@ class BuildSmokeTest(unittest.TestCase):
         # Joe's SkeletalMesh gets the single-node animation mode; nothing became a placeholder.
         names = [c.args[0] for c in scene1.add_spawnable_from_class.return_value.set_display_name.call_args_list]
         self.assertEqual(names, ["Michael", "Joe", "Cam Michael", "Cam Joe", "Cam SM_BarCounter"])
+
+    def test_animation_sections_crossfade_and_hold(self):
+        plan = planlib.load_plan(FIXTURE)
+        plan["characters"][0]["idle"] = {"sitting": "", "standing": ""}  # Michael holds his last pose
+        actors = [fake_actor("MARK_Michael", 0, 0, yaw=90), fake_actor("SEAT_2", 0, 100, yaw=-90), fake_actor("SM_BarCounter", 80, 50)]
+        with tempfile.TemporaryDirectory() as saved:
+            u, created = fake_unreal(saved, actors)
+            _, report = run_build(u, plan)
+        self.assertEqual(report.lines, [])
+        sec = created[0].add_spawnable_from_class.return_value.add_track.return_value.add_section.return_value
+        ranges = [c.args for c in sec.set_range.call_args_list]
+        # Michael: once (1 s), then hold. Joe: once, then his idle from 6 frames before it ends.
+        self.assertIn((0, 24), ranges)
+        self.assertIn((18, planlib.to_frame(5.3 + 1.4, 24)), ranges)
+        # The hold skips to 1 frame before the end of the 1 s clip: 23/24 s at 24000 ticks a second.
+        u.FrameNumber.assert_any_call(23000)
+        props = [c.args[0] for c in sec.get_editor_property.return_value.set_editor_property.call_args_list]
+        self.assertIn("start_frame_offset", props)
+        self.assertIn("manual_ease_out_duration", props)
 
     def test_missing_marks_and_assets_warn_but_build(self):
         plan = planlib.load_plan(FIXTURE)

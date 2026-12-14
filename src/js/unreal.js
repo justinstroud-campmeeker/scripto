@@ -5,7 +5,8 @@
 // Pure functions only: no DOM, no store imports, so it runs under `node --test`.
 //
 // Cue syntax, inside a stage direction (or at the start of a line of dialogue):
-//   [actor:michael] is [anim:sitting_at_bar_talking_to_left]    michael plays that animation
+//   [actor:michael] is [anim:sitting_at_bar_talking_to_left]    michael plays that animation once
+//   [actor:michael] [anim:sit_down,sitting_at_bar]              …or several, one after the other
 //   [actor:camera][lookat][actor:michael]                       cut to a shot of michael
 //   [actor:joe][lookat][actor:michael]                          joe turns to face michael
 //   michael: [audio:VO_Michael_001] Hey joe…                    use that sound asset, not a placeholder
@@ -13,7 +14,8 @@
 // name, ignoring case; spaces may be written as _ ("[actor:mr_pell]").
 
 export const PLAN_FORMAT = 'scripto-ueplan';
-export const PLAN_VERSION = 1;
+/** 2: an anim event holds a list of animations (`anims`) played once each, in order. */
+export const PLAN_VERSION = 2;
 
 // Timing, in seconds. Dialogue uses the same 150 words a minute as Scripto's runtime estimate.
 export const WORDS_PER_SECOND = 2.5;
@@ -106,9 +108,12 @@ export const hasCues = (text) => tokenize(text).length > 0;
 /** The text with cues taken out, for word counts. */
 export const stripCues = (text) => str(text).replace(TOKEN, ' ').replace(/[ \t]+/g, ' ').trim();
 
+/** The animation names in an [anim:…] value: "a, b" → ['a', 'b']. Empty entries are skipped. */
+export const animNames = (value) => str(value).split(',').map((s) => s.trim()).filter(Boolean);
+
 /**
  * Parse the cues in one line into commands:
- *   { cmd: 'anim', actor, anim }
+ *   { cmd: 'anim', actor, anims }        anims: the names in [anim:a,b], in order
  *   { cmd: 'lookat', actor, target }     actor may be 'camera'
  *   { cmd: 'audio', asset }              the line's recorded audio (dialogue only)
  * plus warnings for cues that don't make sense. Names are left unresolved.
@@ -134,9 +139,10 @@ export function parseCues(text) {
       if (!subject) warnings.push('[lookat] needs an [actor:…] before it');
       else looking = true;
     } else if (t.kind === 'anim') {
-      if (!t.value) warnings.push(`${t.raw} has no animation name`);
+      const anims = animNames(t.value);
+      if (!anims.length) warnings.push(`${t.raw} has no animation name`);
       else if (!subject || nameKey(subject) === CAMERA) warnings.push(`[anim:${t.value}] needs a character [actor:…] before it`);
-      else commands.push({ cmd: 'anim', actor: subject, anim: t.value });
+      else commands.push({ cmd: 'anim', actor: subject, anims });
     } else if (t.kind === 'audio') {
       if (!t.value) warnings.push(`${t.raw} has no audio asset`);
       else commands.push({ cmd: 'audio', asset: t.value });
@@ -155,7 +161,7 @@ export function humanizeCues(text) {
       const v = value.trim().replace(/_+/g, ' ');
       switch (kind.toLowerCase()) {
         case 'actor': return v.toUpperCase();
-        case 'anim': return v;
+        case 'anim': return animNames(value).map((a) => a.replace(/_+/g, ' ')).join(', then ');
         case 'audio': return '';
         case 'lookat': return ' looks at ';
         default: return v;
@@ -222,7 +228,7 @@ export function cueUsage(project) {
       for (const line of scene.lines) {
         for (const t of tokenize(line.text)) {
           if (t.kind === 'actor') bump(actors, t.value);
-          else if (t.kind === 'anim') bump(anims, t.value);
+          else if (t.kind === 'anim') animNames(t.value).forEach((a) => bump(anims, a));
         }
       }
     }
@@ -309,19 +315,23 @@ export function buildPlan(project, ep, { episodeNumber = 1, exportedAt = new Dat
         if (!who) continue;
         if (c.cmd === 'anim') {
           if (who.type !== 'character') {
-            warn(line, li, `[anim:${c.anim}] can only be played by a character, not "${c.actor}"`);
+            warn(line, li, `[anim:${c.anims.join(',')}] can only be played by a character, not "${c.actor}"`);
             continue;
           }
-          const anim = r.animation(c.anim);
-          if (!anim || !cleanAssetPath(anim.asset)) {
-            warn(line, li, `animation "${c.anim}" has no Unreal asset mapped`);
-            continue;
+          // Each plays once, in order; an unmapped one is left out of the chain.
+          const anims = [];
+          for (const name of c.anims) {
+            const anim = r.animation(name);
+            if (!anim || !cleanAssetPath(anim.asset)) {
+              warn(line, li, `animation "${name}" has no Unreal asset mapped`);
+              continue;
+            }
+            usedAnims.set(nameKey(anim.name), cleanAssetPath(anim.asset));
+            anims.push({ name: anim.name, asset: cleanAssetPath(anim.asset), posture: postureOf(anim.name) });
           }
+          if (!anims.length) continue;
           present.add(who.id);
-          usedAnims.set(nameKey(anim.name), cleanAssetPath(anim.asset));
-          events.push({
-            t: round3(t), kind: 'anim', actor: who.id, anim: anim.name, asset: cleanAssetPath(anim.asset), posture: postureOf(anim.name),
-          });
+          events.push({ t: round3(t), kind: 'anim', actor: who.id, anims });
         } else if (c.cmd === 'lookat') {
           const tgt = target(line, li, c.target);
           if (!tgt) continue;

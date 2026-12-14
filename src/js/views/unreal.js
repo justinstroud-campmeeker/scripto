@@ -85,7 +85,7 @@ function charactersSection(p, u) {
   return section(
     'Characters',
     'The Blueprint or Skeletal Mesh to spawn for each character, and the label of the actor in the level where they start (a Target Point works well). Leave the mark blank to use the name shown. ' +
-      'Idles play whenever the camera isn’t on the character or it isn’t their turn to speak: the sitting one after an [anim:…] whose name says sitting, otherwise the standing one.',
+      'Idles loop whenever no [anim:…] is playing: the sitting one after an animation whose name says sitting, otherwise the standing one.',
     h('div', { class: 'map-head' }, h('span', null, 'Character'), h('span', null, 'Unreal asset'), h('span', null, 'Start mark')),
     rows.length ? rows : h('p', { class: 'muted' }, 'No characters yet.'),
   );
@@ -159,7 +159,8 @@ function listSection({ title, hint, list, field, placeholder, cue, unmapped, add
 
 function cueHelp() {
   const ex = [
-    ['direction: [actor:michael] is [anim:sitting_at_bar]', 'Michael plays the sitting_at_bar animation, looping, until his next [anim:…].'],
+    ['direction: [actor:michael] is [anim:sitting_at_bar]', 'Michael plays the sitting_at_bar animation once, then loops his idle.'],
+    ['direction: [actor:michael] [anim:sit_down,sitting_at_bar]', 'Michael plays sit_down, then sitting_at_bar, crossfaded.'],
     ['direction: [actor:camera][lookat][actor:michael]', 'Cut to a camera on Michael. It holds until the next camera cue.'],
     ['direction: [actor:joe][lookat][actor:michael]', 'Joe turns to face Michael.'],
     ['michael: Hey joe, what’s up?', 'Placeholder audio, timed at 150 words a minute.'],

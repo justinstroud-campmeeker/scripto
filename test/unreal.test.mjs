@@ -43,8 +43,10 @@ function barProject() {
 
 test('parses actor/anim and camera lookat cues', () => {
   assert.deepEqual(parseCues('[actor:michael] is [anim:sitting_at_bar_talking_to_left]').commands, [
-    { cmd: 'anim', actor: 'michael', anim: 'sitting_at_bar_talking_to_left' },
+    { cmd: 'anim', actor: 'michael', anims: ['sitting_at_bar_talking_to_left'] },
   ]);
+  assert.deepEqual(parseCues('[actor:joe] [anim:sit_down, wave ,]').commands, [{ cmd: 'anim', actor: 'joe', anims: ['sit_down', 'wave'] }]);
+  assert.deepEqual(parseCues('[actor:joe] [anim: , ]').warnings, ['[anim: , ] has no animation name']);
   assert.deepEqual(parseCues('[actor:camera][lookat][actor:joe]').commands, [{ cmd: 'lookat', actor: 'camera', target: 'joe' }]);
   assert.deepEqual(parseCues('[Actor:Joe] [LookAt] [actor:Michael]').commands, [{ cmd: 'lookat', actor: 'Joe', target: 'Michael' }]);
 });
@@ -62,6 +64,7 @@ test('reports malformed cues instead of failing', () => {
 test('humanizes and strips cues for print', () => {
   assert.equal(humanizeCues('[actor:michael] is [anim:sitting_at_bar]'), 'MICHAEL is sitting at bar');
   assert.equal(humanizeCues('[actor:camera][lookat][actor:joe]'), 'CAMERA looks at JOE');
+  assert.equal(humanizeCues('[actor:joe] [anim:sit_down,wave]'), 'JOE sit down, then wave');
   assert.equal(stripCues('[actor:joe] waves'), 'waves');
 });
 
@@ -102,6 +105,21 @@ test('builds the plan for the example scene', () => {
     sitting_at_bar_talking_to_left: '/Game/Anim/AS_SitTalkL',
     sitting_at_bar_facing_right: '/Game/Anim/AS_SitR',
   });
+});
+
+test('[anim:a,b] is one event playing its animations in order', () => {
+  const p = barProject();
+  p.unreal.animations.push({ id: 'a3', name: 'wave', asset: '/Game/Anim/AS_Wave' });
+  p.episodes[0].scenes[0].lines[1].text = '[actor:joe] [anim:wave, sitting_at_bar_facing_right, shrug]';
+  const plan = buildPlan(p, p.episodes[0]);
+  assert.equal(plan.version, 2);
+  const joe = plan.scenes[0].events.find((e) => e.kind === 'anim' && e.actor === 'j');
+  assert.deepEqual(joe.anims, [
+    { name: 'wave', asset: '/Game/Anim/AS_Wave', posture: null },
+    { name: 'sitting_at_bar_facing_right', asset: '/Game/Anim/AS_SitR', posture: 'sitting' },
+  ]);
+  assert.deepEqual(plan.warnings.map((w) => w.message), ['Scene 1, line 2: animation "shrug" has no Unreal asset mapped']);
+  assert.equal(cueUsage(p).anims.get('shrug').count, 1);
 });
 
 test('without camera cues, cuts follow the speaker after an opening wide', () => {
@@ -200,7 +218,7 @@ test('character idles resolve from the animation list or a path', () => {
   assert.deepEqual(plan.characters[1].idle, { sitting: '', standing: '' });
   assert.match(plan.warnings.map((w) => w.message).join(), /idle "no_such_anim" is not in the animation list/);
   const anim = plan.scenes[0].events.find((e) => e.kind === 'anim');
-  assert.equal(anim.posture, 'sitting');
+  assert.equal(anim.anims[0].posture, 'sitting');
 });
 
 test('normalizeUnreal keeps character idles', () => {

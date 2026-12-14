@@ -2,9 +2,16 @@
 
 import json
 import re
+from collections import namedtuple
 
 FORMAT = "scripto-ueplan"
-SUPPORTED_VERSIONS = (1,)
+# 2: an anim event lists its animations in "anims". A version 1 event (one "anim"/"asset") still reads.
+SUPPORTED_VERSIONS = (1, 2)
+
+# Animations in a chain, and an idle taking over, blend over this long.
+CROSSFADE_SECONDS = 0.25
+# Used for an animation whose length Unreal can't tell us.
+DEFAULT_ANIM_SECONDS = 2.0
 
 
 class PlanError(Exception):
@@ -98,66 +105,106 @@ def retime(scene, durations):
     return out
 
 
-def _intervals_contain(intervals, frame):
-    return any(a <= frame < b for a, b in intervals)
+def anim_chain(event):
+    """The animations an anim event plays, in order: [(name, asset_path, posture)]."""
+    if isinstance(event.get("anims"), list):
+        steps = [(a.get("name") or "", clean_asset_path(a.get("asset")), a.get("posture")) for a in event["anims"] if isinstance(a, dict)]
+    else:  # plan version 1
+        steps = [(event.get("anim") or "", clean_asset_path(event.get("asset")), event.get("posture"))]
+    return [s for s in steps if s[1]]
 
 
-def anim_spans(scene, fps, idles=None):
-    """Per character: [(start_frame, end_frame, anim_name, asset_path)].
+def cued_assets(scene):
+    """Every animation asset an [anim:...] cue in the scene plays."""
+    return {s[1] for e in scene["events"] if e.get("kind") == "anim" for s in anim_chain(e)}
 
-    A character plays their cued [anim:...] only while the camera is on them AND they are
-    speaking. Otherwise they play their idle for the posture they're in (sitting or standing,
-    from the cued animation's name), if one is set; with no idle set, the cued anim carries on.
+
+# One section on a character's animation track. Frames are display frames.
+#   mode "once": plays the animation once, from its start
+#        "loop": an idle, looping for as long as the span lasts
+#        "hold": holds the animation's last frame (no idle set for the posture)
+#   ease_in / ease_out: crossfade frames at each end (overlapping the span before / after)
+Span = namedtuple("Span", "start end name asset mode ease_in ease_out")
+
+
+def anim_spans(scene, fps, idles=None, lengths=None, fade=CROSSFADE_SECONDS):
+    """Per character: [Span], in order.
+
+    A cue [anim:a,b] plays a, then b, once each, from the cue on; each crossfades into the
+    next. Between cues the character loops the idle for the posture they're in (sitting or
+    standing, from the latest animation's name that says; before any, the first one's). With
+    no idle set for that posture, they hold the last frame of their last animation (or, before
+    their first cue, nothing plays). A new cue cuts in on whatever is playing, with a crossfade.
+
+    `lengths` gives each animation asset's length in seconds; DEFAULT_ANIM_SECONDS otherwise.
     """
     idles = idles or {}
+    lengths = lengths or {}
     end = to_frame(scene["duration"], fps)
-    cuts = shots(scene, fps)
+    fade_f = to_frame(fade, fps)
+
+    def length_f(asset):
+        return max(1, to_frame(lengths.get(asset, DEFAULT_ANIM_SECONDS), fps))
+
     out = {}
     for cid in scene.get("characters", []):
-        cued = sorted(
-            (to_frame(e["t"], fps), e["anim"], clean_asset_path(e["asset"]), e.get("posture"))
-            for e in scene["events"]
-            if e.get("kind") == "anim" and e.get("actor") == cid
+        cues = sorted(
+            ((to_frame(e["t"], fps), anim_chain(e)) for e in scene["events"] if e.get("kind") == "anim" and e.get("actor") == cid),
+            key=lambda c: c[0],
         )
-        speaking = [
-            (to_frame(e["t"], fps), to_frame(e["t"] + e["dur"], fps))
-            for e in scene["events"]
-            if e.get("kind") == "dialogue" and e.get("actor") == cid
-        ]
-        on_camera = [(a, b) for a, b, tgt in cuts if tgt.get("type") == "character" and tgt.get("id") == cid]
+        cues = [c for c in cues if c[1] and c[0] < end]
         idle = idles.get(cid) or {}
-        first_posture = next((c[3] for c in cued if c[3]), None) or "standing"
+        posture = next((s[2] for _, steps in cues for s in steps if s[2]), None) or "standing"
+        pieces = []  # dicts: start, end, limit (the most it can be stretched to), name, asset, mode, ease_in, ease_out
+        last = None  # the latest one-shot piece
 
-        points = {0, end}
-        points.update(c[0] for c in cued)
-        for a, b in speaking + on_camera:
-            points.update((a, b))
-        points = sorted(p for p in points if 0 <= p <= end)
+        def fill(a, b):
+            """Between animations: the posture's idle loops, or the last animation holds."""
+            if b <= a:
+                return
+            path = clean_asset_path(idle.get(posture))
+            if path:
+                f = min(fade_f, (last["limit"] - last["start"]) // 2) if last else 0
+                if last:
+                    last["ease_out"] = f
+                pieces.append(dict(start=a - f, end=b, limit=None, name=f"idle_{posture}", asset=path, mode="loop", ease_in=f, ease_out=0))
+            elif last:
+                pieces.append(dict(start=a, end=b, limit=None, name=last["name"], asset=last["asset"], mode="hold", ease_in=0, ease_out=0))
+
+        for i, (at, steps) in enumerate(cues):
+            stop = cues[i + 1][0] if i + 1 < len(cues) else end
+            fill(last["limit"] if last else 0, at)
+            # Cut in on whatever is playing: it carries on for a crossfade, if it can.
+            f = min(fade_f, length_f(steps[0][1]) // 2)
+            fade_in = 0
+            for p in pieces:
+                if p["start"] < at < p["end"] or p["end"] == at:
+                    p["end"] = at + f if p["limit"] is None else min(p["limit"], at + f)
+                    p["ease_out"] = max(0, p["end"] - at)
+                    fade_in = max(fade_in, p["ease_out"])
+            prev = None
+            for name, asset, step_posture in steps:
+                n = length_f(asset)
+                if prev is None:
+                    start, ease_in = at, fade_in
+                else:
+                    ease_in = min(fade_f, (prev["limit"] - prev["start"]) // 2, n // 2)
+                    start = prev["limit"] - ease_in
+                if start >= stop:
+                    break  # the next cue comes first
+                if prev is not None:
+                    prev["ease_out"] = ease_in
+                prev = dict(start=start, end=start + n, limit=start + n, name=name, asset=asset, mode="once", ease_in=ease_in, ease_out=0)
+                pieces.append(prev)
+                posture = step_posture or posture
+            last = prev
+        fill(last["limit"] if last else 0, end)
 
         spans = []
-        for a, b in zip(points, points[1:]):
-            if b <= a:
-                continue
-            current = None
-            posture = first_posture
-            for c in cued:
-                if c[0] <= a:
-                    current = c
-                    posture = c[3] or posture
-            focused = _intervals_contain(speaking, a) and _intervals_contain(on_camera, a)
-            pick = None
-            if current and focused:
-                pick = (current[1], current[2])
-            elif idle.get(posture):
-                pick = (f"idle_{posture}", clean_asset_path(idle[posture]))
-            elif current:
-                pick = (current[1], current[2])
-            if pick is None:
-                continue
-            if spans and spans[-1][1] == a and spans[-1][3] == pick[1]:
-                spans[-1] = (spans[-1][0], b, spans[-1][2], spans[-1][3])
-            else:
-                spans.append((a, b, pick[0], pick[1]))
+        for p in pieces:
+            a, b = max(0, p["start"]), min(end, p["end"])
+            if b > a:
+                spans.append(Span(a, b, p["name"], p["asset"], p["mode"], min(p["ease_in"], b - a), min(p["ease_out"], b - a)))
         out[cid] = spans
     return out
 

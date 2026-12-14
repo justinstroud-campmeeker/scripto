@@ -1,6 +1,6 @@
 {
   "format": "scripto-ueplan",
-  "version": 1,
+  "version": 2,
   "exportedAt": "2026-12-14T00:00:00Z",
   "fps": 24,
   "contentPath": "/Game/Scripto",
@@ -58,17 +58,25 @@
           "t": 0,
           "kind": "anim",
           "actor": "m",
-          "anim": "sitting_at_bar_talking_to_left",
-          "asset": "/Game/Anim/AS_SitTalkL",
-          "posture": "sitting"
+          "anims": [
+            {
+              "name": "sitting_at_bar_talking_to_left",
+              "asset": "/Game/Anim/AS_SitTalkL",
+              "posture": "sitting"
+            }
+          ]
         },
         {
           "t": 0,
           "kind": "anim",
           "actor": "j",
-          "anim": "sitting_at_bar_facing_right",
-          "asset": "/Game/Anim/AS_SitR",
-          "posture": "sitting"
+          "anims": [
+            {
+              "name": "sitting_at_bar_facing_right",
+              "asset": "/Game/Anim/AS_SitR",
+              "posture": "sitting"
+            }
+          ]
         },
         {
           "t": 0,

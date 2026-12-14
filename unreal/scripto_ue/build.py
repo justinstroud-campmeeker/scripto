@@ -188,7 +188,7 @@ def _character_spots(scene, chars_by_id, actors, report):
     return staging.Stage([(cid, spots[cid]) for cid in ids])
 
 
-def _character_tracks(binding, char, scene, stage, fps, frames, placeholder, anim_spans, report):
+def _character_tracks(seq, binding, char, scene, stage, fps, frames, placeholder, anim_spans, lengths, report):
     cid = char["id"]
     loc, yaw = stage.spots[cid]
     section, ch = _transform_section(binding, frames)
@@ -219,16 +219,92 @@ def _character_tracks(binding, char, scene, stage, fps, frames, placeholder, ani
         report.warn(f"Scene {scene['index']}: {char['name']} is a placeholder and can't play animations; map an asset in Scripto")
         return
     track = binding.add_track(unreal.MovieSceneSkeletalAnimationTrack)
-    for start, stop, name, path in spans:
-        anim = unreal.load_asset(path)
+    for i, span in enumerate(spans):
+        anim = unreal.load_asset(span.asset)
         if anim is None:
-            report.warn(f"Scene {scene['index']}: animation {name} ({path}) not found")
+            report.warn(f"Scene {scene['index']}: animation {span.name} ({span.asset}) not found")
             continue
         sec = track.add_section()
-        sec.set_range(start, stop)
+        sec.set_range(span.start, span.end)
+        # A "once" section is as long as its animation, so it plays once; a "loop" one is
+        # longer, and Sequencer loops it.
         params = sec.get_editor_property("params")
         params.set_editor_property("animation", anim)
+        if span.mode == "hold":
+            # Skip to the last frame: the section then loops that one frame, holding the pose.
+            seconds = lengths.get(span.asset, planlib.DEFAULT_ANIM_SECONDS)
+            _try(report, f"hold the last pose of {span.name}", lambda: params.set_editor_property(
+                "start_frame_offset", unreal.FrameNumber(_ticks(seq, max(0.0, seconds - 1.0 / fps)))))
         sec.set_editor_property("params", params)
+        _set_crossfade(seq, sec, span, fps, report)
+        set_row = getattr(sec, "set_row_index", None)
+        if set_row and (span.ease_in or span.ease_out):
+            set_row(i % 2)  # overlapping sections on alternate rows, so both show
+
+
+def _try(report, what, fn):
+    """Run an optional Unreal call; a failure is a warning, never a failed import."""
+    try:
+        fn()
+        return True
+    except Exception as err:
+        report.warn(f"Couldn't {what}: {err}")
+        return False
+
+
+def _ticks(seq, seconds):
+    """Seconds in the sequence's tick resolution, which easing and clip offsets are measured in."""
+    tick = seq.get_tick_resolution()
+    return int(round(seconds * tick.numerator / tick.denominator))
+
+
+def _set_crossfade(seq, sec, span, fps, report):
+    """Ease the section in and out over the frames it overlaps its neighbours: a crossfade."""
+    if not (span.ease_in or span.ease_out):
+        return
+
+    def apply():
+        easing = sec.get_editor_property("easing")
+        if span.ease_in:
+            easing.set_editor_property("manual_ease_in", True)
+            easing.set_editor_property("manual_ease_in_duration", _ticks(seq, span.ease_in / fps))
+        if span.ease_out:
+            easing.set_editor_property("manual_ease_out", True)
+            easing.set_editor_property("manual_ease_out_duration", _ticks(seq, span.ease_out / fps))
+        sec.set_editor_property("easing", easing)
+
+    _try(report, f"crossfade {span.name}", apply)
+
+
+def _anim_seconds(anim):
+    """An animation's length in seconds, or None if Unreal can't say."""
+    for get in (
+        lambda: anim.get_play_length(),
+        lambda: unreal.AnimationLibrary.get_sequence_length(anim),
+        lambda: anim.get_editor_property("sequence_length"),
+    ):
+        try:
+            seconds = float(get())
+        except Exception:
+            continue
+        if seconds > 0:
+            return seconds
+    return None
+
+
+def _anim_lengths(scenes, report):
+    """{asset_path: seconds} for every animation a cue plays. Idles loop, so their length doesn't matter."""
+    lengths = {}
+    for path in sorted(set().union(*(planlib.cued_assets(s) for s in scenes)) if scenes else ()):
+        anim = unreal.load_asset(path)
+        if anim is None:
+            continue  # reported where it's used
+        seconds = _anim_seconds(anim)
+        if seconds is None:
+            report.warn(f"Can't tell how long animation {path} is; timing it as {planlib.DEFAULT_ANIM_SECONDS:g} s")
+        else:
+            lengths[path] = seconds
+    return lengths
 
 
 # ------------------------------------------------------------------ cameras --
@@ -464,6 +540,7 @@ def build(plan, report=None):
         scenes = [planlib.retime(sc, durations) for sc in scenes]
         sounds.update(_import_audio(dict(plan, scenes=scenes), f"{folder}/Audio", scratch, report, skip=set(sounds)))
         idles = {c["id"]: c.get("idle") or {} for c in plan["characters"]}
+        lengths = _anim_lengths(scenes, report)
 
         for scene in scenes:
             if task.should_cancel():
@@ -477,12 +554,12 @@ def build(plan, report=None):
             seq = _new_sequence(folder, f"LS_{ep_tag}_S{scene['index']:02d}", fps, frames)
 
             stage = _character_spots(scene, chars_by_id, _level_cache, report)
-            spans = planlib.anim_spans(scene, fps, idles)
+            spans = planlib.anim_spans(scene, fps, idles, lengths)
             bindings = {}
             for cid in stage.order:
                 binding, placeholder = _add_character(seq, chars_by_id[cid], report)
                 _spawn_always(binding, frames)
-                _character_tracks(binding, chars_by_id[cid], scene, stage, fps, frames, placeholder, spans, report)
+                _character_tracks(seq, binding, chars_by_id[cid], scene, stage, fps, frames, placeholder, spans, lengths, report)
                 bindings[cid] = binding
             _name_cameras(scene, chars_by_id)
             _camera_tracks(seq, scene, stage, fps, frames, report)
