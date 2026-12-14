@@ -21,10 +21,12 @@ const SHELL = [
   'js/platform-web.js',
   'js/sidebar.js',
   'js/store.js',
+  'js/unreal.js',
   'js/views/characters.js',
   'js/views/locations.js',
   'js/views/script.js',
   'js/views/series.js',
+  'js/views/unreal.js',
 ];
 
 self.addEventListener('install', (event) => {

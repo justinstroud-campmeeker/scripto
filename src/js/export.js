@@ -1,5 +1,6 @@
 import { toast } from './dom.js';
 import { state, charById, sceneTitle } from './store.js';
+import { buildPlan, humanizeCues } from './unreal.js';
 
 const esc = (s) =>
   String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -39,7 +40,7 @@ export function toFountain(ep) {
     const heading = sceneHeading(scene, i);
     out.push(SCENE_PREFIX.test(heading) ? heading : `.${heading}`, '');
     for (const line of scene.lines) {
-      const text = line.text.trim();
+      const text = humanizeCues(line.text);
       if (!text) continue;
       if (line.type === 'direction') {
         // Force action when it could be mistaken for a character cue or heading.
@@ -72,7 +73,7 @@ export function toPrintHtml(ep) {
   ep.scenes.forEach((scene, i) => {
     body.push(`<h2 class="scene-heading">${i + 1}. ${esc(sceneHeading(scene, i))}</h2>`);
     for (const line of scene.lines) {
-      const text = line.text.trim();
+      const text = humanizeCues(line.text);
       if (!text) continue;
       if (line.type === 'direction') {
         body.push(`<p class="action">${esc(text)}</p>`);
@@ -125,6 +126,27 @@ export async function exportPdf(ep) {
   try {
     const file = await window.scripto.exportPdf({ name: fileName, html: toPrintHtml(ep) });
     if (file) toast(`Exported ${file.split(/[\\/]/).pop()}`);
+  } catch (err) {
+    console.error(err);
+    toast('Export failed. See the developer console for details.');
+  }
+}
+
+/** The episode as a .ueplan.json file for the Unreal importer (unreal/import_scripto.py). */
+export async function exportUnreal(ep) {
+  const { number, fileName } = episodeInfo(ep);
+  const plan = buildPlan(state.project, ep, { episodeNumber: number });
+  try {
+    const file = await window.scripto.exportText({
+      name: `${fileName}.ueplan`,
+      content: `${JSON.stringify(plan, null, 2)}\n`,
+      extension: 'json',
+      label: 'Unreal Sequence Plan',
+    });
+    if (!file) return;
+    const n = plan.warnings.length;
+    toast(`Exported ${file.split(/[\\/]/).pop()}${n ? ` with ${n} warning${n === 1 ? '' : 's'}: ${plan.warnings[0].message}${n > 1 ? ' …' : ''}` : ''}`);
+    if (n) console.warn('Unreal export warnings:', plan.warnings.map((w) => w.message).join('\n'));
   } catch (err) {
     console.error(err);
     toast('Export failed. See the developer console for details.');

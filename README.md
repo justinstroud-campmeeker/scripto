@@ -146,6 +146,14 @@ the box switches to whoever she was talking to. F1 lists every shortcut.
 **File › Export Episode as Fountain…** gives a plain-text [Fountain](https://fountain.io) file
 that other screenwriting apps can open.
 
+## Unreal Engine
+
+Scripto can turn an episode into rough-draft Level Sequences in Unreal Engine 5. Write cues like
+`[actor:michael] is [anim:sitting_at_bar]` and `[actor:camera][lookat][actor:joe]` in stage
+directions, link characters, locations and animations to Unreal assets in **Series › Unreal
+Engine**, then use **File › Export Episode for Unreal…** and run the importer in the editor.
+See [`unreal/README.md`](unreal/README.md).
+
 ## Layout
 
 - `main.js`: window, menu, file dialogs, saving and export
@@ -153,5 +161,7 @@ that other screenwriting apps can open.
 - `src/js/platform-web.js`: the same API for the web app, on browser storage;
   `src/sw.js` and `src/manifest.webmanifest` make it installable and offline
 - `scripts/`: `serve-web.mjs` (`npm run web`), and `make-icons.mjs`, which draws `src/icons/`
+- `unreal/`: the Unreal Editor Python importer for **Export Episode for Unreal**
 - `src/`: the page (no framework): `js/store.js` holds state, undo and autosave;
+  `js/unreal.js` parses the `[actor:…]` cues and builds the Unreal export;
   `js/views/` has the Series, Characters, Locations and script screens

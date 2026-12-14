@@ -2,6 +2,13 @@
 
 Status: proposal · December 2026 · based on `scripto` at commit `7bed4e7`
 
+> **Update: a first rough version is built** (`src/js/unreal.js`, `src/js/views/unreal.js`,
+> `unreal/`). It uses a simpler cue syntax than section 3 proposes:
+> `[actor:x] is [anim:y]`, `[actor:camera][lookat][actor:x]` and `[actor:x][lookat][actor:y]`.
+> The asset links live in a project-level `unreal` block edited in **Series › Unreal Engine**,
+> not on each character and location. Dialogue gets placeholder audio. Movement, marks per
+> line, shot sizes and camera moves are not built yet. See `unreal/README.md` for what works now.
+
 The goal: a writer marks up a Scripto episode with a few camera and blocking cues, exports
 it, and a UE Editor Python script turns it into a playable Level Sequence. The sequence is a
 **rough draft**, like an animatic: characters in the right places, walking between marks,

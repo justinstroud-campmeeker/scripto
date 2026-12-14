@@ -7,6 +7,7 @@
   "scripts": {
     "start": "electron .",
     "web": "node scripts/serve-web.mjs",
+    "test": "node --no-warnings --test test/*.test.mjs",
     "icons": "node scripts/make-icons.mjs",
     "dist:mac": "electron-builder --mac --arm64",
     "dist:win": "electron-builder --win --x64"

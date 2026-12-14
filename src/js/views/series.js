@@ -1,5 +1,6 @@
 import { h, iconButton, toast } from '../dom.js';
 import { state, commit, edit, undo, refreshSidebar, setFocus, newTimelineEvent, episodeStats } from '../store.js';
+import { renderUnrealPage } from './unreal.js';
 
 function overview() {
   const { series, characters, episodes } = state.project;
@@ -148,6 +149,7 @@ function notes() {
 
 export function renderSeries() {
   const page = state.ui.seriesPage;
-  const body = page === 'timeline' ? timeline() : page === 'notes' ? notes() : overview();
+  const body =
+    page === 'timeline' ? timeline() : page === 'notes' ? notes() : page === 'unreal' ? renderUnrealPage() : overview();
   return h('div', { class: 'view' }, h('div', { class: 'scroll' }, body));
 }

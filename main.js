@@ -213,6 +213,7 @@ function buildMenu() {
         { type: 'separator' },
         { label: 'Export Episode as Fountain…', click: () => send('exportFountain') },
         { label: 'Export Episode as PDF…', accelerator: 'CmdOrCtrl+P', click: () => send('exportPdf') },
+        { label: 'Export Episode for Unreal…', click: () => send('exportUnreal') },
         { type: 'separator' },
         isMac ? { role: 'close' } : { role: 'quit' },
       ],

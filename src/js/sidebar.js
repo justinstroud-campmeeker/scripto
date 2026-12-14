@@ -69,6 +69,7 @@ function seriesSidebar() {
     ['overview', 'Overview', 'info'],
     ['timeline', 'Timeline', 'clock'],
     ['notes', 'Notes', 'notes'],
+    ['unreal', 'Unreal Engine', 'cube'],
   ];
   return [
     header('Series'),

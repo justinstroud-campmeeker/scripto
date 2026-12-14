@@ -8,7 +8,7 @@ import { renderSeries } from './views/series.js';
 import { renderCharacters } from './views/characters.js';
 import { renderLocations } from './views/locations.js';
 import { renderScript, focusComposer } from './views/script.js';
-import { exportFountain, exportPdf } from './export.js';
+import { exportFountain, exportPdf, exportUnreal } from './export.js';
 
 const els = {
   app: document.getElementById('app'),
@@ -102,6 +102,7 @@ function showWebMenu(anchor) {
     '-',
     { label: 'Export Episode as Fountain…', action: () => handleMenu('exportFountain') },
     { label: 'Print / Save Episode as PDF…', hint: keys('Ctrl+P'), action: () => handleMenu('exportPdf') },
+    { label: 'Export Episode for Unreal…', action: () => handleMenu('exportUnreal') },
     '-',
     { label: 'Undo', hint: keys('Ctrl+Z'), action: () => handleMenu('undo') },
     { label: 'Redo', hint: keys(IS_MAC ? 'Ctrl+Shift+Z' : 'Ctrl+Y'), action: () => handleMenu('redo') },
@@ -371,6 +372,7 @@ function handleMenu(action) {
     case 'downloadProject': return downloadProject();
     case 'exportFountain': return withEpisode(exportFountain);
     case 'exportPdf': return withEpisode(exportPdf);
+    case 'exportUnreal': return withEpisode(exportUnreal);
     case 'undo': return handleUndoRedo('undo');
     case 'redo': return handleUndoRedo('redo');
     case 'toggleSidebar':

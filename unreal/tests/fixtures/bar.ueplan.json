@@ -1,0 +1,174 @@
+{
+  "format": "scripto-ueplan",
+  "version": 1,
+  "exportedAt": "2026-12-14T00:00:00Z",
+  "fps": 24,
+  "contentPath": "/Game/Scripto",
+  "series": "Bar Talk",
+  "episode": {
+    "id": "ep",
+    "number": 1,
+    "title": "Pilot"
+  },
+  "characters": [
+    {
+      "id": "m",
+      "name": "Michael",
+      "asset": "/Game/Characters/BP_Michael",
+      "mark": "MARK_Michael",
+      "color": "#e5c07b"
+    },
+    {
+      "id": "j",
+      "name": "Joe",
+      "asset": "/Game/Characters/SKM_Joe.SKM_Joe",
+      "mark": "SEAT_2",
+      "color": "#61afef"
+    }
+  ],
+  "animations": {
+    "sitting_at_bar_talking_to_left": "/Game/Anim/AS_SitTalkL",
+    "sitting_at_bar_facing_right": "/Game/Anim/AS_SitR"
+  },
+  "scenes": [
+    {
+      "id": "s1",
+      "index": 1,
+      "title": "INT. BAR - NIGHT",
+      "location": {
+        "id": "bar",
+        "name": "Bar",
+        "map": "/Game/Maps/L_Bar"
+      },
+      "duration": 5.3,
+      "characters": [
+        "m",
+        "j"
+      ],
+      "events": [
+        {
+          "t": 0,
+          "kind": "anim",
+          "actor": "m",
+          "anim": "sitting_at_bar_talking_to_left",
+          "asset": "/Game/Anim/AS_SitTalkL"
+        },
+        {
+          "t": 0,
+          "kind": "anim",
+          "actor": "j",
+          "anim": "sitting_at_bar_facing_right",
+          "asset": "/Game/Anim/AS_SitR"
+        },
+        {
+          "t": 0,
+          "kind": "camera",
+          "target": {
+            "type": "character",
+            "id": "m"
+          }
+        },
+        {
+          "t": 0,
+          "dur": 1.6,
+          "kind": "dialogue",
+          "actor": "m",
+          "lineId": "l4",
+          "text": "Hey joe, what's up?"
+        },
+        {
+          "t": 1.85,
+          "kind": "camera",
+          "target": {
+            "type": "character",
+            "id": "j"
+          }
+        },
+        {
+          "t": 1.85,
+          "dur": 1.2,
+          "kind": "dialogue",
+          "actor": "j",
+          "lineId": "l6",
+          "text": "Not much mike"
+        },
+        {
+          "t": 3.3,
+          "kind": "face",
+          "actor": "j",
+          "target": {
+            "type": "character",
+            "id": "m"
+          }
+        },
+        {
+          "t": 3.3,
+          "kind": "camera",
+          "target": {
+            "type": "level",
+            "label": "SM_BarCounter"
+          }
+        },
+        {
+          "t": 3.3,
+          "dur": 2,
+          "kind": "direction",
+          "lineId": "l9",
+          "text": "Michael slides an empty glass down the bar."
+        }
+      ]
+    },
+    {
+      "id": "s2",
+      "index": 2,
+      "title": "BAR",
+      "location": {
+        "id": "bar",
+        "name": "Bar",
+        "map": "/Game/Maps/L_Bar"
+      },
+      "duration": 2.5,
+      "characters": [
+        "j",
+        "m"
+      ],
+      "events": [
+        {
+          "t": 0,
+          "kind": "camera",
+          "target": {
+            "type": "character",
+            "id": "j"
+          },
+          "auto": true
+        },
+        {
+          "t": 0,
+          "dur": 1,
+          "kind": "dialogue",
+          "actor": "j",
+          "lineId": "m1",
+          "text": "Same again?"
+        },
+        {
+          "t": 1.25,
+          "kind": "camera",
+          "target": {
+            "type": "character",
+            "id": "m"
+          },
+          "auto": true
+        },
+        {
+          "t": 1.25,
+          "dur": 1,
+          "kind": "dialogue",
+          "actor": "m",
+          "lineId": "m2",
+          "text": "Always."
+        }
+      ]
+    }
+  ],
+  "warnings": []
+}

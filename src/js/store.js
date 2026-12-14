@@ -1,6 +1,7 @@
 // App state, the project model, undo history and autosave.
 
 import { dismissToast } from './dom.js';
+import { defaultUnreal, normalizeUnreal, stripCues } from './unreal.js';
 
 export const DIRECTION = '__direction__';
 
@@ -59,6 +60,7 @@ export function newProject(title = 'Untitled Series') {
     characters: [],
     locations: [],
     episodes: [],
+    unreal: defaultUnreal(),
   };
 }
 
@@ -146,6 +148,14 @@ export function normalize(raw) {
     assets: objs(loc.assets).map((a) => ({ id: id(a.id), name: str(a.name), note: str(a.note) })),
   }));
   const locationIds = new Set(locations.map((loc) => loc.id));
+  const characters = objs(raw.characters).map((c, i) => ({
+    id: id(c.id),
+    name: str(c.name),
+    actor: str(c.actor),
+    description: str(c.description),
+    traits: Array.isArray(c.traits) ? c.traits.filter((t) => typeof t === 'string' && t.trim()) : [],
+    color: /^#[0-9a-f]{6}$/i.test(c.color) ? c.color : PALETTE[i % PALETTE.length],
+  }));
 
   return {
     app: 'scripto',
@@ -157,14 +167,7 @@ export function normalize(raw) {
       notes: str(s.notes),
       timeline: objs(s.timeline).map((t) => ({ id: id(t.id), when: str(t.when), title: str(t.title), text: str(t.text) })),
     },
-    characters: objs(raw.characters).map((c, i) => ({
-      id: id(c.id),
-      name: str(c.name),
-      actor: str(c.actor),
-      description: str(c.description),
-      traits: Array.isArray(c.traits) ? c.traits.filter((t) => typeof t === 'string' && t.trim()) : [],
-      color: /^#[0-9a-f]{6}$/i.test(c.color) ? c.color : PALETTE[i % PALETTE.length],
-    })),
+    characters,
     locations,
     episodes: objs(raw.episodes).map((e) => ({
       id: id(e.id),
@@ -181,6 +184,12 @@ export function normalize(raw) {
         ),
       })),
     })),
+    // Every field has to be listed here: anything this function doesn't copy is lost on load.
+    unreal: normalizeUnreal(raw.unreal, {
+      characterIds: new Set(characters.map((c) => c.id)),
+      locationIds,
+      makeId: uid,
+    }),
   };
 }
 
@@ -217,7 +226,8 @@ export function episodeStats(ep) {
   for (const scene of ep.scenes) {
     for (const line of scene.lines) {
       lines++;
-      words += line.text.trim() ? line.text.trim().split(/\s+/).length : 0;
+      const text = stripCues(line.text); // [actor:…] cues aren't spoken
+      words += text ? text.split(/\s+/).length : 0;
     }
   }
   // Rough comedy pace: ~150 spoken words a minute, plus a beat per direction.

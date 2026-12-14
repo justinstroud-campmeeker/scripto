@@ -818,3 +818,32 @@ kbd {
   body.printing > :not(#print-root) { display: none !important; }
   body.printing #print-root { display: block; }
 }
+
+/* ------------------------------------------------------ unreal engine -- */
+
+.doc.wide { max-width: 980px; }
+.map-settings { display: flex; gap: 16px; align-items: flex-end; }
+.map-settings .field.grow { flex: 1; }
+.map-fps { width: 90px; }
+.map-section { margin-top: 36px; }
+.map-title { font-size: 16px; font-weight: 600; color: var(--text-strong); margin: 0 0 4px; }
+.map-hint { margin: 0 0 12px; font-size: 13px; }
+.map-head, .map-row {
+  display: grid;
+  grid-template-columns: minmax(150px, 1fr) minmax(0, 2fr) minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+}
+.map-head.two, .map-row.two { grid-template-columns: minmax(150px, 1fr) minmax(0, 3fr); }
+.map-head.list, .map-row.list { grid-template-columns: minmax(150px, 1.4fr) minmax(0, 2.6fr) 28px; }
+.map-head { font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 4px; }
+.map-row { padding: 3px 0; }
+.map-row .row-actions { opacity: 0.6; }
+.map-row:hover .row-actions { opacity: 1; }
+.map-name { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--text-strong); font-weight: 500; flex-wrap: wrap; }
+.map-cue, .map-help code { font-size: 12px; color: var(--muted); font-weight: 400; }
+.map-input { width: 100%; box-sizing: border-box; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12.5px; }
+.map-unmapped { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 10px 0; font-size: 13px; }
+.map-section > .btn { margin-top: 8px; }
+.map-help { border-collapse: collapse; font-size: 13px; }
+.map-help td { padding: 4px 12px 4px 0; vertical-align: top; }
