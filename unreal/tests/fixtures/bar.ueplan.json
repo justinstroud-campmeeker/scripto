@@ -16,14 +16,22 @@
       "name": "Michael",
       "asset": "/Game/Characters/BP_Michael",
       "mark": "MARK_Michael",
-      "color": "#e5c07b"
+      "color": "#e5c07b",
+      "idle": {
+        "sitting": "/Game/Anim/AS_Idle_Sit_A",
+        "standing": ""
+      }
     },
     {
       "id": "j",
       "name": "Joe",
       "asset": "/Game/Characters/SKM_Joe.SKM_Joe",
       "mark": "SEAT_2",
-      "color": "#61afef"
+      "color": "#61afef",
+      "idle": {
+        "sitting": "/Game/Anim/AS_Idle_Sit_B",
+        "standing": "/Game/Anim/AS_Idle_Stand"
+      }
     }
   ],
   "animations": {
@@ -51,14 +59,16 @@
           "kind": "anim",
           "actor": "m",
           "anim": "sitting_at_bar_talking_to_left",
-          "asset": "/Game/Anim/AS_SitTalkL"
+          "asset": "/Game/Anim/AS_SitTalkL",
+          "posture": "sitting"
         },
         {
           "t": 0,
           "kind": "anim",
           "actor": "j",
           "anim": "sitting_at_bar_facing_right",
-          "asset": "/Game/Anim/AS_SitR"
+          "asset": "/Game/Anim/AS_SitR",
+          "posture": "sitting"
         },
         {
           "t": 0,
@@ -74,7 +84,8 @@
           "kind": "dialogue",
           "actor": "m",
           "lineId": "l4",
-          "text": "Hey joe, what's up?"
+          "text": "Hey joe, what's up?",
+          "audio": "VO_Michael_Hey"
         },
         {
           "t": 1.85,

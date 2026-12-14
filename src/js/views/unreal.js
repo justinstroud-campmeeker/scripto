@@ -7,8 +7,9 @@ import { cueUsage, nameKey, CAMERA } from '../unreal.js';
 
 const cueName = (name) => nameKey(name) || 'name';
 
-function pathInput({ value, placeholder, fkey, onInput, wide }) {
+function pathInput({ value, placeholder, fkey, onInput, wide, list }) {
   return h('input', {
+    list,
     class: `text-input map-input${wide ? ' wide' : ''}`,
     value,
     placeholder,
@@ -61,18 +62,30 @@ function settings(u) {
 
 function charactersSection(p, u) {
   const rows = p.characters.map((c) => {
-    const m = u.characters[c.id] || (u.characters[c.id] = { asset: '', mark: '' });
+    const m = u.characters[c.id] || (u.characters[c.id] = { asset: '', mark: '', idleSitting: '', idleStanding: '' });
     return h(
       'div',
-      { class: 'map-row' },
-      h('span', { class: 'map-name' }, h('span', { class: 'dot', style: { '--c': c.color } }), displayName(c), h('code', { class: 'map-cue' }, `[actor:${cueName(c.name)}]`)),
-      pathInput({ value: m.asset, placeholder: '/Game/Characters/…/BP_Name or a Skeletal Mesh', fkey: `ue-char:${c.id}`, onInput: (v) => (m.asset = v), wide: true }),
-      pathInput({ value: m.mark, placeholder: `MARK_${(c.name.trim() || 'Name').replace(/\W+/g, '')}`, fkey: `ue-mark:${c.id}`, onInput: (v) => (m.mark = v) }),
+      { class: 'map-char' },
+      h(
+        'div',
+        { class: 'map-row' },
+        h('span', { class: 'map-name' }, h('span', { class: 'dot', style: { '--c': c.color } }), displayName(c), h('code', { class: 'map-cue' }, `[actor:${cueName(c.name)}]`)),
+        pathInput({ value: m.asset, placeholder: '/Game/Characters/…/BP_Name or a Skeletal Mesh', fkey: `ue-char:${c.id}`, onInput: (v) => (m.asset = v), wide: true }),
+        pathInput({ value: m.mark, placeholder: `MARK_${(c.name.trim() || 'Name').replace(/\W+/g, '')}`, fkey: `ue-mark:${c.id}`, onInput: (v) => (m.mark = v) }),
+      ),
+      h(
+        'div',
+        { class: 'map-row' },
+        h('span', { class: 'map-sub muted' }, 'Idles'),
+        pathInput({ value: m.idleSitting ?? '', placeholder: 'Idle when sitting: animation name or path', fkey: `ue-idle-sit:${c.id}`, onInput: (v) => (m.idleSitting = v), list: 'ue-anim-names' }),
+        pathInput({ value: m.idleStanding ?? '', placeholder: 'Idle when standing', fkey: `ue-idle-stand:${c.id}`, onInput: (v) => (m.idleStanding = v), list: 'ue-anim-names' }),
+      ),
     );
   });
   return section(
     'Characters',
-    'The Blueprint or Skeletal Mesh to spawn for each character, and the label of the actor in the level where they start (a Target Point works well). Leave the mark blank to use the name shown.',
+    'The Blueprint or Skeletal Mesh to spawn for each character, and the label of the actor in the level where they start (a Target Point works well). Leave the mark blank to use the name shown. ' +
+      'Idles play whenever the camera isn’t on the character or it isn’t their turn to speak: the sitting one after an [anim:…] whose name says sitting, otherwise the standing one.',
     h('div', { class: 'map-head' }, h('span', null, 'Character'), h('span', null, 'Unreal asset'), h('span', null, 'Start mark')),
     rows.length ? rows : h('p', { class: 'muted' }, 'No characters yet.'),
   );
@@ -150,6 +163,7 @@ function cueHelp() {
     ['direction: [actor:camera][lookat][actor:michael]', 'Cut to a camera on Michael. It holds until the next camera cue.'],
     ['direction: [actor:joe][lookat][actor:michael]', 'Joe turns to face Michael.'],
     ['michael: Hey joe, what’s up?', 'Placeholder audio, timed at 150 words a minute.'],
+    ['michael: [audio:VO_Michael_001] Hey joe, what’s up?', 'Uses that Sound asset (a name or a path) and its real length instead.'],
   ];
   return section(
     'Cues in the script',
@@ -187,6 +201,7 @@ export function renderUnrealPage() {
       ' and run the importer in the Unreal Editor to get a rough Level Sequence. ',
       'Paste asset paths as they are, including Unreal’s Copy Reference format.',
     ),
+    h('datalist', { id: 'ue-anim-names' }, u.animations.filter((a) => a.name.trim()).map((a) => h('option', { value: a.name.trim() }))),
     settings(u),
     charactersSection(p, u),
     locationsSection(p, u),

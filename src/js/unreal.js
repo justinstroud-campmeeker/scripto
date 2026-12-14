@@ -8,6 +8,7 @@
 //   [actor:michael] is [anim:sitting_at_bar_talking_to_left]    michael plays that animation
 //   [actor:camera][lookat][actor:michael]                       cut to a shot of michael
 //   [actor:joe][lookat][actor:michael]                          joe turns to face michael
+//   michael: [audio:VO_Michael_001] Hey joe…                    use that sound asset, not a placeholder
 // Words between cues ("is") are ignored. Names match a character's name, or its first
 // name, ignoring case; spaces may be written as _ ("[actor:mr_pell]").
 
@@ -31,7 +32,7 @@ export function defaultUnreal() {
   return {
     fps: 24,
     contentPath: '/Game/Scripto',
-    characters: {}, // characterId → { asset, mark }
+    characters: {}, // characterId → { asset, mark, idleSitting, idleStanding }
     locations: {}, // locationId → { map }
     animations: [], // [{ id, name, asset }]  name is what [anim:name] uses
     actors: [], // [{ id, name, label }]    other [actor:name] targets: an actor label in the level
@@ -59,7 +60,12 @@ export function normalizeUnreal(raw, { characterIds, locationIds, makeId }) {
     }
     return res;
   };
-  out.characters = byId(raw.characters, characterIds, (v) => ({ asset: str(v.asset), mark: str(v.mark) }));
+  out.characters = byId(raw.characters, characterIds, (v) => ({
+    asset: str(v.asset),
+    mark: str(v.mark),
+    idleSitting: str(v.idleSitting),
+    idleStanding: str(v.idleStanding),
+  }));
   out.locations = byId(raw.locations, locationIds, (v) => ({ map: str(v.map) }));
   const rows = (v) => (Array.isArray(v) ? v.filter((x) => x && typeof x === 'object') : []);
   const rowId = (v) => (typeof v === 'string' && v ? v : makeId());
@@ -104,6 +110,7 @@ export const stripCues = (text) => str(text).replace(TOKEN, ' ').replace(/[ \t]+
  * Parse the cues in one line into commands:
  *   { cmd: 'anim', actor, anim }
  *   { cmd: 'lookat', actor, target }     actor may be 'camera'
+ *   { cmd: 'audio', asset }              the line's recorded audio (dialogue only)
  * plus warnings for cues that don't make sense. Names are left unresolved.
  */
 export function parseCues(text) {
@@ -130,6 +137,9 @@ export function parseCues(text) {
       if (!t.value) warnings.push(`${t.raw} has no animation name`);
       else if (!subject || nameKey(subject) === CAMERA) warnings.push(`[anim:${t.value}] needs a character [actor:…] before it`);
       else commands.push({ cmd: 'anim', actor: subject, anim: t.value });
+    } else if (t.kind === 'audio') {
+      if (!t.value) warnings.push(`${t.raw} has no audio asset`);
+      else commands.push({ cmd: 'audio', asset: t.value });
     } else {
       warnings.push(`Unknown cue ${t.raw}`);
     }
@@ -146,6 +156,7 @@ export function humanizeCues(text) {
       switch (kind.toLowerCase()) {
         case 'actor': return v.toUpperCase();
         case 'anim': return v;
+        case 'audio': return '';
         case 'lookat': return ' looks at ';
         default: return v;
       }
@@ -219,6 +230,26 @@ export function cueUsage(project) {
   return { actors, anims };
 }
 
+/**
+ * Whether an animation leaves the character sitting or standing, from its name:
+ * "sitting_at_bar" → sitting, "stand_up" → standing. null when the name doesn't say.
+ */
+export function postureOf(animName) {
+  const k = nameKey(animName);
+  if (/(^|_)(sit|sits|sitting|seated|sat)(_|$)|sit_down/.test(k)) return 'sitting';
+  if (/(^|_)(stand|stands|standing|stood)(_|$)|stand_up/.test(k)) return 'standing';
+  return null;
+}
+
+/** A character's idle setting: an animation name from the list, or an asset path. */
+function resolveIdle(r, value) {
+  const v = str(value).trim();
+  if (!v) return { asset: '' };
+  if (v.startsWith('/')) return { asset: cleanAssetPath(v) };
+  const anim = r.animation(v);
+  return anim && cleanAssetPath(anim.asset) ? { asset: cleanAssetPath(anim.asset), name: anim.name } : { asset: '', missing: v };
+}
+
 // ---------------------------------------------------------------- timing --
 
 function countWords(text) {
@@ -266,7 +297,14 @@ export function buildPlan(project, ep, { episodeNumber = 1, exportedAt = new Dat
       const { commands, warnings: cueWarnings } = parseCues(line.text);
       cueWarnings.forEach((m) => warn(line, li, m));
 
+      let audio = null;
       for (const c of commands) {
+        if (c.cmd === 'audio') {
+          if (line.type !== 'dialogue') warn(line, li, `[audio:${c.asset}] only works in a line of dialogue`);
+          else if (audio) warn(line, li, `more than one [audio:…]; using [audio:${audio}]`);
+          else audio = cleanAssetPath(c.asset);
+          continue;
+        }
         const who = target(line, li, c.actor);
         if (!who) continue;
         if (c.cmd === 'anim') {
@@ -281,7 +319,9 @@ export function buildPlan(project, ep, { episodeNumber = 1, exportedAt = new Dat
           }
           present.add(who.id);
           usedAnims.set(nameKey(anim.name), cleanAssetPath(anim.asset));
-          events.push({ t: round3(t), kind: 'anim', actor: who.id, anim: anim.name, asset: cleanAssetPath(anim.asset) });
+          events.push({
+            t: round3(t), kind: 'anim', actor: who.id, anim: anim.name, asset: cleanAssetPath(anim.asset), posture: postureOf(anim.name),
+          });
         } else if (c.cmd === 'lookat') {
           const tgt = target(line, li, c.target);
           if (!tgt) continue;
@@ -313,9 +353,12 @@ export function buildPlan(project, ep, { episodeNumber = 1, exportedAt = new Dat
         if (!text) return;
         present.add(ch.id);
         const dur = dialogueSeconds(line.text);
-        events.push({ t: round3(t), dur: round3(dur), kind: 'dialogue', actor: ch.id, lineId: line.id, text });
+        // With [audio:…], Unreal replaces this estimate with the sound's real length.
+        const ev = { t: round3(t), dur: round3(dur), kind: 'dialogue', actor: ch.id, lineId: line.id, text };
+        if (audio) ev.audio = audio;
+        events.push(ev);
         t += dur + LINE_GAP_SECONDS;
-      } else if (text && !commands.length && !cueWarnings.length) {
+      } else if (text && !commands.length && !cueWarnings.length && !audio) {
         events.push({ t: round3(t), dur: PROSE_DIRECTION_SECONDS, kind: 'direction', lineId: line.id, text });
         t += PROSE_DIRECTION_SECONDS;
       }
@@ -370,13 +413,20 @@ export function buildPlan(project, ep, { episodeNumber = 1, exportedAt = new Dat
     .map((c) => {
       const m = unreal.characters[c.id] || {};
       const asset = cleanAssetPath(m.asset);
-      if (!asset) warnings.push({ message: `Character "${charName(c.id)}" has no Unreal asset mapped; it gets a placeholder mannequin` });
+      if (!asset) warnings.push({ message: `Character "${charName(c.id)}" has no Unreal asset mapped; it gets a placeholder` });
+      const idle = {};
+      for (const [posture, key] of [['sitting', 'idleSitting'], ['standing', 'idleStanding']]) {
+        const res = resolveIdle(r, m[key]);
+        if (res.missing) warnings.push({ message: `Character "${charName(c.id)}": idle "${res.missing}" is not in the animation list` });
+        idle[posture] = res.asset;
+      }
       return {
         id: c.id,
         name: c.name.trim() || 'Unnamed',
         asset,
         mark: str(m.mark).trim() || `MARK_${(c.name.trim() || 'Unnamed').replace(/\W+/g, '')}`,
         color: c.color,
+        idle,
       };
     });
 

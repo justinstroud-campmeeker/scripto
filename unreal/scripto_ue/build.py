@@ -296,12 +296,69 @@ def _name_cameras(scene, chars_by_id):
 # -------------------------------------------------------------------- audio --
 
 
-def _import_audio(plan, folder, scratch_dir, report):
-    """Write and import one placeholder WAV per dialogue line. Returns {lineId: SoundWave}."""
+def _sound_index():
+    """Sound assets under /Game by lower-case asset name: {name: [package paths]}."""
+    index = {}
+    registry = unreal.AssetRegistryHelpers.get_asset_registry()
+    for data in registry.get_assets_by_path("/Game", recursive=True):
+        cls = getattr(data, "asset_class_path", None)
+        cls_name = str(cls.asset_name) if cls is not None else str(getattr(data, "asset_class", ""))
+        if "Sound" not in cls_name:
+            continue
+        index.setdefault(str(data.asset_name).lower(), []).append(str(data.package_name))
+    return index
+
+
+def _sound_seconds(sound):
+    """A sound's length in seconds, or None if Unreal can't say (or it loops forever)."""
+    for get in (lambda: sound.get_duration(), lambda: sound.get_editor_property("duration")):
+        try:
+            seconds = float(get())
+        except Exception:
+            continue
+        if 0 < seconds < 3600:
+            return seconds
+    return None
+
+
+def _recorded_audio(plan, report):
+    """Resolve [audio:...] tags. Returns ({lineId: sound}, {lineId: seconds})."""
+    sounds, durations = {}, {}
+    index = None
+    for scene in plan["scenes"]:
+        for e in scene["events"]:
+            ref = e.get("audio") if e.get("kind") == "dialogue" else None
+            if not ref:
+                continue
+            path = planlib.clean_asset_path(ref)
+            if not path.startswith("/"):
+                if index is None:
+                    index = _sound_index()
+                matches = index.get(path.lower(), [])
+                if len(matches) > 1:
+                    report.warn(f"Scene {scene['index']}: several sounds are called {path}; using {matches[0]}")
+                path = matches[0] if matches else ""
+            sound = unreal.load_asset(path) if path else None
+            if sound is None:
+                report.warn(f"Scene {scene['index']}: audio {ref} not found; using a placeholder")
+                continue
+            seconds = _sound_seconds(sound)
+            if seconds is None:
+                report.warn(f"Scene {scene['index']}: can't tell how long {ref} is; keeping the estimated timing")
+            else:
+                durations[e["lineId"]] = seconds
+            sounds[e["lineId"]] = sound
+    return sounds, durations
+
+
+def _import_audio(plan, folder, scratch_dir, report, skip=()):
+    """Write and import a placeholder WAV for each dialogue line not in `skip`. Returns {lineId: SoundWave}."""
     chars = [c["id"] for c in plan["characters"]]
     tasks, names = [], {}
     for scene in plan["scenes"]:
         for n, e in enumerate(e for e in scene["events"] if e.get("kind") == "dialogue"):
+            if e["lineId"] in skip:
+                continue
             who = next((c["name"] for c in plan["characters"] if c["id"] == e["actor"]), "Unknown")
             name = f"VO_S{scene['index']:02d}_{n + 1:03d}_{planlib.safe_name(who)}"
             wav = os.path.join(scratch_dir, name + ".wav")
@@ -329,6 +386,7 @@ def _import_audio(plan, folder, scratch_dir, report):
 
 
 def _audio_tracks(seq, scene, chars_by_id, sounds, fps):
+    """One VO track per speaking character. Returns {character_id: track}."""
     tracks = {}
     for e in scene["events"]:
         if e.get("kind") != "dialogue" or e["lineId"] not in sounds:
@@ -345,6 +403,19 @@ def _audio_tracks(seq, scene, chars_by_id, sounds, fps):
             sec.set_sound(sounds[e["lineId"]])
         else:
             sec.set_editor_property("sound", sounds[e["lineId"]])
+    return tracks
+
+
+def _character_folder(seq, name, binding, track, report):
+    """A Sequencer folder named after the character holding their actor and their VO track."""
+    try:
+        folder = seq.add_root_folder_to_sequence(name)
+        folder.add_child_object_binding(binding)
+        if track is not None:
+            add = getattr(folder, "add_child_track", None) or getattr(folder, "add_child_master_track")
+            add(track)
+    except Exception as err:  # Tidiness only: never fail the import over it.
+        report.warn(f"Couldn't make a Sequencer folder for {name}: {err}")
 
 
 def _marked_frames(seq, scene, chars_by_id, report):
@@ -387,8 +458,12 @@ def build(plan, report=None):
     built = []
     with unreal.ScopedSlowTask(len(scenes) + 2, "Scripto: building sequences") as task:
         task.make_dialog(True)
-        task.enter_progress_frame(1, "Placeholder audio")
-        sounds = _import_audio(plan, f"{folder}/Audio", scratch, report)
+        task.enter_progress_frame(1, "Dialogue audio")
+        sounds, durations = _recorded_audio(plan, report)
+        # Lines with recorded audio take its real length; later events move to fit.
+        scenes = [planlib.retime(sc, durations) for sc in scenes]
+        sounds.update(_import_audio(dict(plan, scenes=scenes), f"{folder}/Audio", scratch, report, skip=set(sounds)))
+        idles = {c["id"]: c.get("idle") or {} for c in plan["characters"]}
 
         for scene in scenes:
             if task.should_cancel():
@@ -402,14 +477,18 @@ def build(plan, report=None):
             seq = _new_sequence(folder, f"LS_{ep_tag}_S{scene['index']:02d}", fps, frames)
 
             stage = _character_spots(scene, chars_by_id, _level_cache, report)
-            spans = planlib.anim_spans(scene, fps)
+            spans = planlib.anim_spans(scene, fps, idles)
+            bindings = {}
             for cid in stage.order:
                 binding, placeholder = _add_character(seq, chars_by_id[cid], report)
                 _spawn_always(binding, frames)
                 _character_tracks(binding, chars_by_id[cid], scene, stage, fps, frames, placeholder, spans, report)
+                bindings[cid] = binding
             _name_cameras(scene, chars_by_id)
             _camera_tracks(seq, scene, stage, fps, frames, report)
-            _audio_tracks(seq, scene, chars_by_id, sounds, fps)
+            vo_tracks = _audio_tracks(seq, scene, chars_by_id, sounds, fps)
+            for cid, binding in bindings.items():
+                _character_folder(seq, chars_by_id[cid]["name"], binding, vo_tracks.get(cid), report)
             _marked_frames(seq, scene, chars_by_id, report)
             unreal.EditorAssetLibrary.save_loaded_asset(seq, False)
             built.append((seq, frames))

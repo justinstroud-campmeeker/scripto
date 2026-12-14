@@ -74,21 +74,91 @@ def shots(scene, fps):
     return out
 
 
-def anim_spans(scene, fps):
-    """Per character: [(start_frame, end_frame, anim_name, asset_path)]. Each anim holds until the next."""
+def retime(scene, durations):
+    """Copy of `scene` with dialogue lines lasting `durations[lineId]` seconds (their real audio)
+    instead of the estimate; everything after a changed line moves by the difference."""
+    events = [dict(e) for e in scene["events"]]
+    changes = [
+        (e["t"], durations[e["lineId"]] - e["dur"], e)
+        for e in events
+        if e.get("kind") == "dialogue" and e.get("lineId") in durations
+    ]
+    changes.sort(key=lambda c: c[0])
+    total = 0.0
+    for t, delta, line in changes:
+        line["dur"] = round(line["dur"] + delta, 3)
+        if abs(delta) < 1e-6:
+            continue
+        for e in events:
+            if e["t"] > t:
+                e["t"] = round(e["t"] + delta, 3)
+        total += delta
+    out = dict(scene, events=events)
+    out["duration"] = round(max(scene["duration"] + total, 0.1), 3)
+    return out
+
+
+def _intervals_contain(intervals, frame):
+    return any(a <= frame < b for a, b in intervals)
+
+
+def anim_spans(scene, fps, idles=None):
+    """Per character: [(start_frame, end_frame, anim_name, asset_path)].
+
+    A character plays their cued [anim:...] only while the camera is on them AND they are
+    speaking. Otherwise they play their idle for the posture they're in (sitting or standing,
+    from the cued animation's name), if one is set; with no idle set, the cued anim carries on.
+    """
+    idles = idles or {}
     end = to_frame(scene["duration"], fps)
-    by_actor = {}
-    for e in sorted((e for e in scene["events"] if e.get("kind") == "anim"), key=lambda e: e["t"]):
-        by_actor.setdefault(e["actor"], []).append(e)
+    cuts = shots(scene, fps)
     out = {}
-    for actor, evs in by_actor.items():
+    for cid in scene.get("characters", []):
+        cued = sorted(
+            (to_frame(e["t"], fps), e["anim"], clean_asset_path(e["asset"]), e.get("posture"))
+            for e in scene["events"]
+            if e.get("kind") == "anim" and e.get("actor") == cid
+        )
+        speaking = [
+            (to_frame(e["t"], fps), to_frame(e["t"] + e["dur"], fps))
+            for e in scene["events"]
+            if e.get("kind") == "dialogue" and e.get("actor") == cid
+        ]
+        on_camera = [(a, b) for a, b, tgt in cuts if tgt.get("type") == "character" and tgt.get("id") == cid]
+        idle = idles.get(cid) or {}
+        first_posture = next((c[3] for c in cued if c[3]), None) or "standing"
+
+        points = {0, end}
+        points.update(c[0] for c in cued)
+        for a, b in speaking + on_camera:
+            points.update((a, b))
+        points = sorted(p for p in points if 0 <= p <= end)
+
         spans = []
-        for i, e in enumerate(evs):
-            start = to_frame(e["t"], fps)
-            stop = to_frame(evs[i + 1]["t"], fps) if i + 1 < len(evs) else end
-            if stop > start:
-                spans.append((start, stop, e["anim"], clean_asset_path(e["asset"])))
-        out[actor] = spans
+        for a, b in zip(points, points[1:]):
+            if b <= a:
+                continue
+            current = None
+            posture = first_posture
+            for c in cued:
+                if c[0] <= a:
+                    current = c
+                    posture = c[3] or posture
+            focused = _intervals_contain(speaking, a) and _intervals_contain(on_camera, a)
+            pick = None
+            if current and focused:
+                pick = (current[1], current[2])
+            elif idle.get(posture):
+                pick = (f"idle_{posture}", clean_asset_path(idle[posture]))
+            elif current:
+                pick = (current[1], current[2])
+            if pick is None:
+                continue
+            if spans and spans[-1][1] == a and spans[-1][3] == pick[1]:
+                spans[-1] = (spans[-1][0], b, spans[-1][2], spans[-1][3])
+            else:
+                spans.append((a, b, pick[0], pick[1]))
+        out[cid] = spans
     return out
 
 

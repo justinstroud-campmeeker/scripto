@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   parseCues, humanizeCues, stripCues, buildPlan, normalizeUnreal, defaultUnreal, cleanAssetPath,
-  dialogueSeconds, cueUsage, LINE_GAP_SECONDS,
+  dialogueSeconds, cueUsage, postureOf, LINE_GAP_SECONDS,
 } from '../src/js/unreal.js';
 
 let n = 0;
@@ -158,4 +158,55 @@ test('cueUsage counts names used in the script', () => {
   const { actors, anims } = cueUsage(barProject());
   assert.equal(actors.get('camera').count, 2);
   assert.equal(anims.size, 2);
+});
+
+test('[audio:…] on a dialogue line goes into the plan and out of the text', () => {
+  const p = barProject();
+  p.episodes[0].scenes[0].lines[3].text = "[audio:VO_Michael_001] Hey joe, what's up?";
+  const plan = buildPlan(p, p.episodes[0]);
+  const line = plan.scenes[0].events.find((e) => e.lineId === 'l4');
+  assert.equal(line.audio, 'VO_Michael_001');
+  assert.equal(line.text, "Hey joe, what's up?");
+  assert.equal(line.dur, 1.6); // the estimate; Unreal swaps in the sound's real length
+  assert.deepEqual(plan.warnings, []);
+  assert.equal(humanizeCues("[audio:VO_1] Hey joe"), 'Hey joe');
+});
+
+test('[audio:…] in a stage direction is a warning', () => {
+  const p = barProject();
+  p.episodes[0].scenes[0].lines.push({ id: 'l7', type: 'direction', text: '[audio:Thunder]' });
+  const plan = buildPlan(p, p.episodes[0]);
+  assert.match(plan.warnings[0].message, /only works in a line of dialogue/);
+});
+
+test('posture comes from the animation name', () => {
+  assert.equal(postureOf('sitting_at_bar_talking_to_left'), 'sitting');
+  assert.equal(postureOf('Sit Down'), 'sitting');
+  assert.equal(postureOf('seated_idle'), 'sitting');
+  assert.equal(postureOf('stand_up'), 'standing');
+  assert.equal(postureOf('standing_talk'), 'standing');
+  assert.equal(postureOf('wave'), null);
+  assert.equal(postureOf('visit'), null); // "sit" inside a word doesn't count
+});
+
+test('character idles resolve from the animation list or a path', () => {
+  const p = barProject();
+  p.unreal.animations.push({ id: 'a3', name: 'idle_sit', asset: '/Game/Anim/AS_IdleSit' });
+  p.unreal.characters.m.idleSitting = 'idle_sit';
+  p.unreal.characters.m.idleStanding = "/Script/Engine.AnimSequence'/Game/Anim/AS_IdleStand.AS_IdleStand'";
+  p.unreal.characters.j.idleSitting = 'no_such_anim';
+  const plan = buildPlan(p, p.episodes[0]);
+  assert.deepEqual(plan.characters[0].idle, { sitting: '/Game/Anim/AS_IdleSit', standing: '/Game/Anim/AS_IdleStand.AS_IdleStand' });
+  assert.deepEqual(plan.characters[1].idle, { sitting: '', standing: '' });
+  assert.match(plan.warnings.map((w) => w.message).join(), /idle "no_such_anim" is not in the animation list/);
+  const anim = plan.scenes[0].events.find((e) => e.kind === 'anim');
+  assert.equal(anim.posture, 'sitting');
+});
+
+test('normalizeUnreal keeps character idles', () => {
+  const u = normalizeUnreal(
+    { characters: { m: { asset: 'a', idleSitting: 'idle_sit', idleStanding: 7 } } },
+    { characterIds: new Set(['m']), locationIds: new Set(), makeId: id },
+  );
+  assert.deepEqual(u.characters.m, { asset: 'a', mark: '', idleSitting: 'idle_sit', idleStanding: '' });
 });

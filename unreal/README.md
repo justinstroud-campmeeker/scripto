@@ -25,6 +25,7 @@ joe: Not much mike
 | `[actor:x] … [anim:y]` | Character x plays animation y from here, looping, until their next `[anim:…]` |
 | `[actor:camera][lookat][actor:x]` | Cut to a camera on x (a character or another mapped actor). Holds until the next camera cue |
 | `[actor:x][lookat][actor:y]` | Character x turns to face y |
+| `[audio:name]` in a line of dialogue | Use that Sound asset (its name, or a path) instead of a placeholder. The line lasts as long as the sound, and everything after it moves to fit |
 
 - Names match a character's name or first name, ignoring case. Write spaces as `_`
   (`[actor:mr_pell]`).
@@ -41,6 +42,8 @@ joe: Not much mike
 - **Characters:** the Blueprint (MetaHumans work) or Skeletal Mesh to spawn, and the
   label of the actor in the level where they start (default `MARK_<Name>`). Use a Target
   Point and rotate it to set which way the character faces.
+  Each character also has a **sitting idle** and a **standing idle**: an animation name from
+  the list, or a path.
 - **Locations:** the level each location's scenes are built in.
 - **Animations:** what each `[anim:name]` plays. Names used in the script but not mapped
   yet are listed there; click one to add it.
@@ -90,13 +93,21 @@ sequence to another folder first.
 
 - **Characters** are spawnables, placed at their mark with its yaw. An unmapped or missing
   asset becomes a grey cylinder placeholder, so the blocking still reads.
-- **Animations** are sections on a Skeletal Animation track, each looping until the
-  character's next one.
+- **Animations** are sections on a Skeletal Animation track. A character plays their cued
+  `[anim:…]` only while the camera is on them **and** it's their turn to speak. The rest of
+  the time they play their idle:
+  - the sitting idle if their latest cued animation's name says sitting (`sit`, `sitting`,
+    `seated`, `sit_down`), the standing idle otherwise. Before their first cue, the first cue's
+    posture counts, so someone who starts the scene `sitting_at_bar` idles sitting from frame 0;
+  - with no idle set for that posture, the cued animation carries on instead.
 - **Cameras**: one Cine Camera per subject, at a fixed distance (35 mm, about 2.3 m away)
   from the side of the other characters. All cameras stay on one side of the line between
   the first two characters (the 180-degree rule). The wide uses 24 mm. Depth of field is off.
-- **Placeholder audio**: a quiet murmur exactly as long as the line, a different pitch per
-  character, on a `VO <Name>` audio track. Replace the sections with real recordings later.
+- **Dialogue audio** on a `VO <Name>` audio track: the line's `[audio:…]` sound if it has one,
+  otherwise a placeholder, a quiet murmur exactly as long as the estimated line, with a
+  different pitch per character. An `[audio:…]` name is looked up among the Sound assets under
+  `/Game`. If it isn't found, the line gets a placeholder and a warning.
+- **A Sequencer folder per character** holds their actor and their VO track.
 - **Script markers**: each line is a marked frame on the timeline.
 
 ### Known limits

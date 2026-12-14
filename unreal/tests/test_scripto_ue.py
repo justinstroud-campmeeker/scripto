@@ -40,11 +40,46 @@ class PlanTests(unittest.TestCase):
         for (a0, a1, _), (b0, _, _) in zip(cuts, cuts[1:]):
             self.assertEqual(a1, b0)
 
-    def test_anim_spans_hold_to_scene_end(self):
+    def test_anim_spans_hold_to_scene_end_without_idles(self):
         scene = self.plan["scenes"][0]
         spans = planlib.anim_spans(scene, 24)
         end = planlib.to_frame(scene["duration"], 24)
         self.assertEqual(spans["m"], [(0, end, "sitting_at_bar_talking_to_left", "/Game/Anim/AS_SitTalkL")])
+
+    def test_idle_unless_on_camera_and_speaking(self):
+        scene = self.plan["scenes"][0]
+        idles = {c["id"]: c["idle"] for c in self.plan["characters"]}
+        spans = planlib.anim_spans(scene, 24, idles)
+        end = planlib.to_frame(scene["duration"], 24)
+        # Michael talks 0-1.6 s with the camera on him, then sits idle.
+        self.assertEqual(spans["m"], [
+            (0, 38, "sitting_at_bar_talking_to_left", "/Game/Anim/AS_SitTalkL"),
+            (38, end, "idle_sitting", "/Game/Anim/AS_Idle_Sit_A"),
+        ])
+        # Joe idles until his line (1.85-3.05 s, camera on him), then idles again.
+        self.assertEqual(spans["j"], [
+            (0, 44, "idle_sitting", "/Game/Anim/AS_Idle_Sit_B"),
+            (44, 73, "sitting_at_bar_facing_right", "/Game/Anim/AS_SitR"),
+            (73, end, "idle_sitting", "/Game/Anim/AS_Idle_Sit_B"),
+        ])
+
+    def test_standing_idle_when_nothing_says_sitting(self):
+        scene = self.plan["scenes"][1]  # no [anim:] cues at all
+        idles = {c["id"]: c["idle"] for c in self.plan["characters"]}
+        spans = planlib.anim_spans(scene, 24, idles)
+        end = planlib.to_frame(scene["duration"], 24)
+        self.assertEqual(spans["j"], [(0, end, "idle_standing", "/Game/Anim/AS_Idle_Stand")])
+        self.assertEqual(spans["m"], [])  # Michael has no standing idle set
+
+    def test_retime_moves_later_events(self):
+        scene = self.plan["scenes"][0]
+        out = planlib.retime(scene, {"l4": 3.0})
+        by_line = {e.get("lineId"): e for e in out["events"]}
+        self.assertEqual(by_line["l4"]["dur"], 3.0)
+        self.assertEqual(by_line["l6"]["t"], 1.85 + 1.4)
+        self.assertEqual(out["duration"], round(scene["duration"] + 1.4, 3))
+        self.assertTrue(all(e["t"] == 0 for e in out["events"] if e["kind"] == "anim"))
+        self.assertEqual(scene["events"][3]["dur"], 1.6)  # the original is untouched
 
     def test_names_and_paths(self):
         self.assertEqual(planlib.safe_name("Bar Talk: The Pilot!"), "Bar_Talk_The_Pilot")
@@ -99,8 +134,16 @@ class AudioTests(unittest.TestCase):
 
 def fake_unreal(saved_dir, actors):
     u = mock.MagicMock(name="unreal")
-    for name in ("Blueprint", "SkeletalMesh", "AnimSequence", "SoundWave"):
+    for name in ("Blueprint", "SkeletalMesh", "AnimSequence"):
         setattr(u, name, type(name, (), {"get_class": lambda self: mock.MagicMock()}))
+    u.SoundWave = type("SoundWave", (), {"get_duration": lambda self: 3.0})
+    u.AssetRegistryHelpers.get_asset_registry.return_value.get_assets_by_path.return_value = [
+        types.SimpleNamespace(
+            asset_name="VO_Michael_Hey",
+            package_name="/Game/Audio/VO_Michael_Hey",
+            asset_class_path=types.SimpleNamespace(asset_name="SoundWave"),
+        )
+    ]
 
     def load_asset(path):
         if not path:
@@ -186,11 +229,15 @@ class BuildSmokeTest(unittest.TestCase):
         self.assertEqual(report.lines, [])
         self.assertEqual([s._mock_name for s in created], ["LS_E01_S01", "LS_E01_S02", "LS_E01_Pilot"])
         self.assertIs(master, created[-1])
-        self.assertEqual(wavs, ["VO_S01_001_Michael.wav", "VO_S01_002_Joe.wav", "VO_S02_001_Joe.wav", "VO_S02_002_Michael.wav"])
+        # Michael's first line has recorded audio, so it gets no placeholder.
+        self.assertEqual(wavs, ["VO_S01_002_Joe.wav", "VO_S02_001_Joe.wav", "VO_S02_002_Michael.wav"])
         scene1 = created[0]
         # Two characters + three cameras (Michael, Joe, the bar counter).
         self.assertEqual(scene1.add_spawnable_from_class.call_count, 5)
-        scene1.set_playback_end.assert_called_with(planlib.to_frame(plan["scenes"][0]["duration"], 24))
+        # The recorded line is 3.0 s, not the estimated 1.6 s: the scene is 1.4 s longer.
+        scene1.set_playback_end.assert_called_with(planlib.to_frame(plan["scenes"][0]["duration"] + 1.4, 24))
+        folders = [c.args[0] for c in scene1.add_root_folder_to_sequence.call_args_list]
+        self.assertEqual(folders, ["Michael", "Joe"])
         # Joe's SkeletalMesh gets the single-node animation mode; nothing became a placeholder.
         names = [c.args[0] for c in scene1.add_spawnable_from_class.return_value.set_display_name.call_args_list]
         self.assertEqual(names, ["Michael", "Joe", "Cam Michael", "Cam Joe", "Cam SM_BarCounter"])
