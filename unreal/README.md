@@ -56,6 +56,12 @@ Nothing stops the export.
 
 ## 2. In Unreal (UE 5.2 or later)
 
+This assumes the Unreal project already exists and already contains the characters,
+animations and levels you mapped in Scripto. The importer never imports or creates any of
+them. The only assets it creates are the Level Sequences and the placeholder audio. An asset
+it can't find is a mistake in the mapping: it's reported as a warning, and stands in as a
+grey cylinder (characters) or is left out (animations) so the rest of the sequence still builds.
+
 1. Enable the **Python Editor Script Plugin** (Edit › Plugins), and restart.
 2. Copy this folder's contents (`import_scripto.py`, `init_unreal.py`, `scripto_ue/`) into
    `<YourProject>/Content/Python/`. Restart the editor. A **Scripto** menu appears in the
