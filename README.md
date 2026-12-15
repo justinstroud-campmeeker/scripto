@@ -145,6 +145,14 @@ the box switches to whoever she was talking to. F1 lists every shortcut.
 **File › Export Episode as PDF…** (Ctrl+P) gives a formatted screenplay PDF.
 **File › Export Episode as Fountain…** gives a plain-text [Fountain](https://fountain.io) file
 that other screenwriting apps can open.
+**File › Export Episode Subtitles…** gives an `.srt` subtitle file of the dialogue, for video
+editors and YouTube. Nothing is recorded yet, so the timing is an estimate: 150 spoken words a
+minute (at least a second a line), a quarter-second pause after each line, and two seconds for
+each stage direction written as prose. Directions that only hold `[actor:…]` cues take no time,
+and `(beat)`-style parentheticals aren't shown. This is the same timing as the Unreal export, so
+the subtitles line up with its episode sequence. Long lines are split into several subtitles of
+at most two 42-character rows. Once the episode is cut, shift or retime the subtitles in your
+video editor.
 
 ## Unreal Engine
 
@@ -164,4 +172,5 @@ See [`unreal/README.md`](unreal/README.md).
 - `unreal/`: the Unreal Editor Python importer for **Export Episode for Unreal**
 - `src/`: the page (no framework): `js/store.js` holds state, undo and autosave;
   `js/unreal.js` parses the `[actor:…]` cues and builds the Unreal export;
+  `js/subtitles.js` times the dialogue for the `.srt` export;
   `js/views/` has the Series, Characters, Locations and script screens
