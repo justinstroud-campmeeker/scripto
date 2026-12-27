@@ -5,7 +5,7 @@ import {
   locById, newLocation, sceneTitle,
 } from '../store.js';
 import { addEpisode } from '../sidebar.js';
-import { exportFountain, exportPdf } from '../export.js';
+import { exportFountain, exportPdf, exportSubtitles } from '../export.js';
 
 // Live references into the most recent render, so small UI changes (switching
 // speaker, moving the insert point) don't need a full re-render.
@@ -541,6 +541,7 @@ function episodeHeader(ep) {
           showMenu(e.currentTarget, [
             { label: 'Export as PDF…', hint: keys('Ctrl+P'), action: () => exportPdf(ep) },
             { label: 'Export as Fountain…', action: () => exportFountain(ep) },
+            { label: 'Export subtitles (.srt)…', action: () => exportSubtitles(ep) },
           ]),
         ),
         iconButton('trash', 'Delete episode', () => deleteEpisode(ep), 'danger'),

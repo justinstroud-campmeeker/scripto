@@ -1,6 +1,7 @@
 import { toast } from './dom.js';
 import { state, charById, sceneTitle } from './store.js';
 import { buildPlan, humanizeCues } from './unreal.js';
+import { buildSubtitles, toSrt } from './subtitles.js';
 
 const esc = (s) =>
   String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -147,6 +148,28 @@ export async function exportUnreal(ep) {
     const n = plan.warnings.length;
     toast(`Exported ${file.split(/[\\/]/).pop()}${n ? ` with ${n} warning${n === 1 ? '' : 's'}: ${plan.warnings[0].message}${n > 1 ? ' …' : ''}` : ''}`);
     if (n) console.warn('Unreal export warnings:', plan.warnings.map((w) => w.message).join('\n'));
+  } catch (err) {
+    console.error(err);
+    toast('Export failed. See the developer console for details.');
+  }
+}
+
+/** The episode's dialogue as an .srt subtitle file, timed by estimate (see subtitles.js). */
+export async function exportSubtitles(ep) {
+  const { fileName } = episodeInfo(ep);
+  const subs = buildSubtitles(state.project, ep);
+  if (!subs.length) {
+    toast('This episode has no dialogue to subtitle.');
+    return;
+  }
+  try {
+    const file = await window.scripto.exportText({
+      name: fileName,
+      content: toSrt(subs),
+      extension: 'srt',
+      label: 'SubRip Subtitles',
+    });
+    if (file) toast(`Exported ${file.split(/[\\/]/).pop()}: ${subs.length} subtitles, timing estimated`);
   } catch (err) {
     console.error(err);
     toast('Export failed. See the developer console for details.');
