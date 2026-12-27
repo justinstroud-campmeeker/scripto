@@ -90,7 +90,9 @@ function renderLiveIndicator() {
   el.className = `live-indicator ${kind}${el.classList.contains('pulse') ? ' pulse' : ''}`;
   el.title = title;
   el.setAttribute('aria-label', title);
-  el.replaceChildren(h('span', { class: 'live-dot' }), others.length ? h('span', { class: 'live-count' }, String(others.length)) : null);
+  const dot = h('span', { class: 'live-dot' });
+  if (others.length) el.replaceChildren(dot, h('span', { class: 'live-count' }, String(others.length)));
+  else el.replaceChildren(dot);
 }
 
 /** "Gus joined": a small note beside the indicator for a few seconds, and a pulse. */

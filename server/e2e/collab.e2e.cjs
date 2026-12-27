@@ -82,6 +82,7 @@ async function commitLine(page, n, text) {
     await admin.keyboard.press('Escape');
     await admin.waitForSelector('.status-save.live');
     await admin.waitForSelector('.live-indicator.alone');
+    assert.equal((await admin.textContent('.live-indicator')).trim(), '', 'the indicator shows no text when alone');
     step('the admin shares a project and gets a link; the indicator shows live, alone');
 
     // A collaborator opens the link: a wrong password is refused, the right one opens it.
