@@ -160,7 +160,7 @@ function printHtml(name, html) {
     .join('\n')
     .replace(/(^|\})\s*body\s*\{/g, '$1 #print-root {');
 
-  const style = h('style', null, `@page { size: letter; margin: 1in 1in 1in 1.5in; }\n${css}`);
+  const style = h('style', null, css);
   const root = h('div', { id: 'print-root' });
   root.append(...[...doc.body.childNodes].map((n) => document.importNode(n, true)));
   document.head.append(style);
