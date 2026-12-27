@@ -1,0 +1,16 @@
+{
+  "name": "scripto-server",
+  "private": true,
+  "type": "module",
+  "description": "Scripto online: the Cloudflare Worker for collaborative scripts.",
+  "scripts": {
+    "dev": "wrangler dev",
+    "test": "vitest run",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "^1.13.2",
+    "vitest": "^4.1.12",
+    "wrangler": "^4.177.0"
+  }
+}
