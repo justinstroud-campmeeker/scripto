@@ -194,6 +194,7 @@ function episodesSidebar() {
             label: sceneTitle(scene) || `Scene ${si + 1}`,
             indent: 1,
             extraClass: sceneTitle(scene) ? 'scene-row' : '',
+            dataset: { sceneRow: scene.id },
             lead: h('span', { class: 'scene-index' }, String(si + 1)),
             active: active && ui.activeSceneId === scene.id,
             badge: scene.lines.length || null,

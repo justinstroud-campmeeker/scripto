@@ -142,8 +142,12 @@ share with someone on another device, put it on Cloudflare (next section).
 A manual deploy for trying it out with someone. The automatic deploy pipeline is still to come
 (`docs/collaboration-design.md` §7, step 6). You need a free Cloudflare account.
 
+Run these on your own computer, from an up-to-date `main`:
+
 ```
+git checkout main && git pull
 cd server
+npx npm@11 install                                      # once, and after dependencies change
 npx wrangler login                                      # opens a browser to sign in to Cloudflare
 npx wrangler deploy --var PBKDF2_ITERATIONS:10000       # uploads the server and the app in src/
 npx wrangler secret put ADMIN_KEY                       # paste a long random string
@@ -183,12 +187,14 @@ with a cloud icon. **Remove** there takes it off this browser only; it stays sha
   press Enter or leave the field. Then it replaces that line for everyone. There's no merging
   letter by letter: **whoever commits last wins.**
 - **If someone commits the line you're typing in,** your text isn't touched. The field gets a
-  dashed outline and a note. **Enter** keeps yours (it's now the latest commit), and **Esc** or
+  dashed outline and a note saying who changed it. **Enter** keeps yours (it's now the latest commit), and **Esc** or
   **Use theirs** takes theirs.
 - **Adding, moving and deleting** lines, scenes, characters and so on take effect for everyone
   at once. A line someone else moves keeps any edit you commit to it.
 - **Undo** (Ctrl+Z outside a text field) takes back only your own changes, even after others
   have made changes since.
+- **Who's where:** each person gets a colour. The line or field someone is in has an outline in
+  their colour with their name on it, and the sidebar shows a dot on the scene they're on.
 - **The status bar** shows `Live · Dana, Gus` when connected, `Offline: changes will sync` when
   not, and `Sign in to sync` when the password has changed: click it to enter the new one.
 - **Offline:** the browser keeps its own copy, so the script opens and edits work without a
@@ -199,27 +205,29 @@ with a cloud icon. **Remove** there takes it off this browser only; it stays sha
 - **Save Project As…** in a shared script saves a copy in this browser; the shared script stays
   open.
 
-### Change the password or stop sharing
+### Admin tools
 
-A menu for this comes in the next step. Until then, use the server's API with the admin key
-(`<id>` is the last part of the link):
+On a device with the admin key, the ☰ menu has:
+
+- **Shared Scripts…**: every script you've shared, with who's in it now and when it last
+  changed. Click one to open it (no password needed with the admin key), or copy its link.
+- **Sharing Settings…** (with a shared script open):
+  - **Link**, to copy again.
+  - **Password**: set a new one, or generate one. Everyone is signed out at once and sees
+    "Sign in again"; send them the new password. Their edits so far are kept. The old password
+    can't be shown, because Scripto keeps only a scrambled form of it.
+  - **Daily snapshots**: one a day while the script changes, kept 30 days, plus the one from when
+    it was shared. **Restore** brings one back for everyone at once, after saving the current
+    version as a snapshot, so a restore can itself be undone.
+  - **Stop sharing**: deletes the script from the server. Everyone keeps what their browser has
+    as an ordinary local project.
+
+Everything is also in the server's API, with the admin key as `Authorization: Bearer <key>`;
+`docs/collaboration-design.md` §4 lists the routes. For example:
 
 ```
-ADMIN_KEY=<the admin key>
-# Change the password: everyone is signed out and needs the new one.
-curl -X POST http://localhost:8787/api/s/<id>/password \
-  -H "Authorization: Bearer $ADMIN_KEY" -H "Content-Type: application/json" \
-  -d '{"password":"a-new-password-here"}'
-
-# List shared scripts, with who's connected.
-curl http://localhost:8787/api/scripts -H "Authorization: Bearer $ADMIN_KEY"
-
-# Stop sharing: deletes it from the server. Each browser keeps its copy as a local project.
-curl -X DELETE http://localhost:8787/api/s/<id> -H "Authorization: Bearer $ADMIN_KEY"
+curl https://scripto.<your-subdomain>.workers.dev/api/scripts -H "Authorization: Bearer <admin key>"
 ```
-
-The server also keeps a daily snapshot of each script for 30 days, which the admin can restore;
-`server/README.md` and `docs/collaboration-design.md` §4 list every route.
 
 ## Sending a project file
 

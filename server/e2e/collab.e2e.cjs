@@ -96,6 +96,15 @@ async function commitLine(page, n, text) {
     await admin.waitForFunction(() => document.querySelector('.status-save').textContent.includes('Gus'));
     step('the collaborator signs in, and each sees the other is here');
 
+    await guest.click(line(3));
+    await admin.waitForSelector('.line-text.peer-here');
+    assert.equal(await admin.evaluate(() => document.querySelectorAll('.line-text')[3].classList.contains('peer-here')), true);
+    await admin.waitForFunction(() => document.querySelector('.peer-tag')?.textContent === 'Gus');
+    await admin.waitForSelector('.tree-row .peer-dots');
+    await guest.evaluate(() => document.activeElement.blur());
+    await admin.waitForFunction(() => !document.querySelector('.line-text.peer-here'));
+    step('each sees which line the other is in, with their name, and a dot on their scene');
+
     await commitLine(admin, 1, 'Who microwaves a burrito for FORTY-SEVEN minutes?');
     await valueIs(guest, 1, 'Who microwaves a burrito for FORTY-SEVEN minutes?');
     step("a committed line reaches the other person");
@@ -110,6 +119,7 @@ async function commitLine(page, n, text) {
     await commitLine(admin, 3, "It's a fire hazard, Gus.");
     await guest.waitForSelector('.line-text.conflicted');
     assert.equal(await guest.inputValue(line(3)), "It's a fire hazard. A big one.");
+    assert.match(await guest.textContent('.toast'), /^Dana changed this line/);
     await guest.keyboard.press('Enter');
     await valueIs(admin, 3, "It's a fire hazard. A big one.");
     await guest.keyboard.press('Escape');
@@ -159,6 +169,54 @@ async function commitLine(page, n, text) {
     assert.deepEqual(a, g);
     assert.equal(a[2], 'Dana offline take, committed last.');
     step('back online: both copies match, and the later commit wins');
+
+    // Admin tools.
+    const menu = async (page, label) => {
+      await page.click('button[aria-label="Menu"]');
+      await page.click(`.menu-item:has-text("${label}")`);
+    };
+    await menu(admin, 'Shared Scripts…');
+    await admin.waitForSelector('.modal .project-row');
+    assert.equal(await admin.textContent('.modal .project-row.current .project-name'), 'The Break Room');
+    await admin.keyboard.press('Escape');
+    step('the admin sees the shared scripts and who is in them');
+
+    admin.on('dialog', (d) => d.accept());
+    await menu(admin, 'Sharing Settings…');
+    await admin.waitForSelector('.modal .settings-section');
+    await admin.fill('.modal .settings-row input', 'a-new-password-1');
+    await admin.click('.modal .settings-row button[type=submit]');
+    await admin.waitForSelector('.modal-head h2:has-text("Password changed")');
+    await admin.keyboard.press('Escape');
+    await guest.waitForSelector('.status-save.signin', { timeout: 15000 });
+    await admin.waitForSelector('.status-save.live', { timeout: 15000 });
+    // The sign-in screen opens by itself. Closing it leaves "Sign in to sync" in the status bar.
+    await guest.waitForSelector('.modal-head h2:has-text("Sign in again")');
+    await guest.keyboard.press('Escape');
+    await guest.click('button.status-save');
+    await guest.waitForSelector('.modal-head h2:has-text("Sign in again")');
+    await guest.fill('.modal input[type=password]', password);
+    await guest.click('.modal button[type=submit]');
+    await guest.waitForSelector('.form-error:not(:empty)');
+    await guest.fill('.modal input[type=password]', 'a-new-password-1');
+    await guest.click('.modal button[type=submit]');
+    await guest.waitForSelector('.status-save.live', { timeout: 15000 });
+    step('changing the password signs the collaborator out; the admin stays in; the new one works');
+
+    await menu(admin, 'Sharing Settings…');
+    await admin.waitForSelector('.modal .snapshot-row');
+    await admin.click('.modal .snapshot-row:last-child button');
+    await valueIs(guest, 0, 'DANA stares at the microwave. The display reads 47:00.');
+    await valueIs(admin, 0, 'DANA stares at the microwave. The display reads 47:00.');
+    step('restoring the snapshot from when it was shared changes it for everyone');
+
+    await menu(admin, 'Sharing Settings…');
+    await admin.waitForSelector('.modal .btn.danger');
+    await admin.click('.modal .btn.danger');
+    await admin.waitForFunction(() => !document.querySelector('.status-file').textContent.startsWith('Shared'));
+    await guest.waitForFunction(() => !document.querySelector('.status-file').textContent.startsWith('Shared'), null, { timeout: 15000 });
+    assert.equal(await guest.inputValue(line(0)), 'DANA stares at the microwave. The display reads 47:00.');
+    step('stopping sharing leaves each person with a local copy');
 
     assert.deepEqual(errors, []);
     console.log('\nAll end-to-end checks passed.');

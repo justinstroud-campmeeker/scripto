@@ -174,6 +174,11 @@ export class ScriptRoom extends DurableObject {
     return { ok: false };
   }
 
+  /** The admin signs in with the admin key: the current password version, or null. */
+  adminSession() {
+    return this.ready ? this.getMeta('passwordVersion') : null;
+  }
+
   /** Whether a session issued for this password version is still good. */
   sessionValid(passwordVersion) {
     return this.ready && passwordVersion === this.getMeta('passwordVersion');

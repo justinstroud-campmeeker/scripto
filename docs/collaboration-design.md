@@ -341,6 +341,11 @@ How it's stored:
 copy the link again, restore a daily snapshot, or stop sharing. Stopping deletes the script from
 the server, after asking. Everyone keeps whatever their browser already has, as a local project.
 
+**☰ › Shared Scripts…** lists every shared script, with who's connected; the admin opens any of
+them with the admin key, no password (`POST /api/s/:id/login` with the admin key). The server's
+"turn downloads off" setting has no switch in the app: a collaborator's browser holds the whole
+script anyway, so it would only look like protection.
+
 ### Dependencies
 
 The app is plain ES modules with no build step. `yjs`, `y-protocols` and `y-indexeddb` get
