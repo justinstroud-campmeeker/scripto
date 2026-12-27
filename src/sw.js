@@ -27,6 +27,10 @@ const SHELL = [
   'js/views/script.js',
   'js/views/series.js',
   'js/views/unreal.js',
+  'js/collab/binding.js',
+  'js/collab/online.js',
+  'js/collab/session.js',
+  'vendor/yjs.mjs',
 ];
 
 self.addEventListener('install', (event) => {
@@ -65,7 +69,10 @@ function fromNetwork(request) {
 
 self.addEventListener('fetch', (event) => {
   const { request } = event;
-  if (request.method !== 'GET' || new URL(request.url).origin !== self.location.origin) return;
+  const url = new URL(request.url);
+  if (request.method !== 'GET' || url.origin !== self.location.origin) return;
+  // The collaboration API is always live, never cached. /s/<id> links redirect to the app.
+  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/s/')) return;
 
   event.respondWith(
     fromNetwork(request)

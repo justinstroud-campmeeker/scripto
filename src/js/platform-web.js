@@ -12,6 +12,10 @@ const FILE_PREFIX = 'scripto.file:';
 const INDEX_KEY = 'scripto.files';
 const LAST_KEY = 'scripto.lastFile';
 const DEFAULT_FILE = 'My Series.scripto';
+// Shared scripts this browser has opened: { id: { title, opened } }. Written by collab/online.js;
+// each one's content is in IndexedDB, in the database `scripto-online-<id>`.
+const ONLINE_KEY = 'scripto.online';
+const ONLINE_LAST = 'online:';
 
 const isTouch = matchMedia('(hover: none) and (pointer: coarse)').matches;
 
@@ -46,6 +50,32 @@ function deleteFile(file) {
 }
 
 const exists = (file) => readFile(file) != null;
+
+function readOnline() {
+  try {
+    return JSON.parse(localStorage.getItem(ONLINE_KEY)) || {};
+  } catch {
+    return {};
+  }
+}
+
+/** Forget a shared script in this browser only. It stays on the server. */
+function forgetOnline(id) {
+  const index = readOnline();
+  delete index[id];
+  localStorage.setItem(ONLINE_KEY, JSON.stringify(index));
+  indexedDB.deleteDatabase(`scripto-online-${id}`);
+}
+
+/** A file name not used yet in this browser: "Name.scripto", else "Name 2.scripto", … */
+function freeName(name) {
+  const file = toFile(name);
+  if (!exists(file)) return file;
+  const base = file.replace(/\.scripto$/, '');
+  let n = 2;
+  while (exists(`${base} ${n}.scripto`)) n += 1;
+  return `${base} ${n}.scripto`;
+}
 
 /** Strip characters that would confuse the status bar or a download name. */
 function safeName(name, fallback) {
@@ -208,12 +238,36 @@ function openDialog() {
 
     const list = h('div', { class: 'project-list' });
     const fill = () => {
+      const online = readOnline();
+      const shared = Object.keys(online).sort((a, b) => (online[b].opened || 0) - (online[a].opened || 0));
+      const current = state.online?.id;
+      const sharedRows = shared.map((id) =>
+        h(
+          'div',
+          { class: `project-row${id === current ? ' current' : ''}` },
+          h(
+            'button',
+            { class: 'project-open', type: 'button', onclick: () => finish({ online: id }) },
+            icon('cloud', 16),
+            h('span', { class: 'project-name' }, online[id].title || 'Shared script'),
+            h('span', { class: 'project-when' }, id === current ? 'open now' : `shared · ${formatWhen(online[id].opened)}`),
+          ),
+          id === current
+            ? null
+            : iconButton('trash', `Remove ${online[id].title || 'this shared script'} from this browser`, () => {
+                if (!confirm(`Remove “${online[id].title || 'this shared script'}” from this browser?\n\nIt stays shared, and you can open the link again later.`)) return;
+                forgetOnline(id);
+                fill();
+              }, 'danger'),
+        ),
+      );
       const index = readIndex();
       const files = Object.keys(index)
         .filter(exists)
         .sort((a, b) => (index[b].modified || 0) - (index[a].modified || 0));
       list.replaceChildren(
-        ...(files.length
+        ...sharedRows,
+        ...(files.length || sharedRows.length
           ? files.map((file) =>
               h(
                 'div',
@@ -331,16 +385,29 @@ if (!window.scripto) {
   window.scripto = {
     platform: 'web',
 
+    /**
+     * The project to start with. If the last one was a shared script, `online` is its id, and
+     * path and data are the local project to fall back on if it can't be opened.
+     */
     async loadInitial() {
       const last = localStorage.getItem(LAST_KEY);
-      for (const file of [last, DEFAULT_FILE]) {
+      const online = last?.startsWith(ONLINE_LAST) ? last.slice(ONLINE_LAST.length) : null;
+      for (const file of [online ? null : last, DEFAULT_FILE]) {
         if (file && exists(file)) {
-          localStorage.setItem(LAST_KEY, file);
-          return { path: file, data: readFile(file) };
+          if (!online) localStorage.setItem(LAST_KEY, file);
+          return { path: file, data: readFile(file), online };
         }
       }
-      localStorage.setItem(LAST_KEY, DEFAULT_FILE);
-      return { path: DEFAULT_FILE, data: null };
+      if (!online) localStorage.setItem(LAST_KEY, DEFAULT_FILE);
+      return { path: DEFAULT_FILE, data: null, online };
+    },
+
+    /** Store a project under a new name that isn't taken. Returns the file name. */
+    async saveCopy(name, data) {
+      const file = freeName(name);
+      writeFile(file, data);
+      localStorage.setItem(LAST_KEY, file);
+      return file;
     },
 
     async save(file, data) {

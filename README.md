@@ -1,13 +1,63 @@
 # Scripto
 
-A small, fast script writer for tiny episodic comedy, built on Electron.
+A small, fast script writer for tiny episodic comedy. It runs as a desktop app (Electron), as a
+web app (iPad or any browser), and, served by its own small server on Cloudflare, as a shared
+script several people can write together, live or at different times.
 
-## Run
+## Getting started
+
+### What you need
+
+- [Node.js](https://nodejs.org) 20 or later (22 recommended), with npm.
+- Git, to clone the repository.
+- For shared scripts only: npm 11, which `npx npm@11` fetches for you, and later a free
+  [Cloudflare](https://dash.cloudflare.com/sign-up) account to deploy.
+
+### Set up and run the desktop app
 
 ```
+git clone https://github.com/justinstroud-campmeeker/scripto.git
+cd scripto
 npm install
 npm start
 ```
+
+### Run the tests
+
+```
+npm test                 # the app's logic: sync layer and Unreal export (Node's test runner)
+cd server
+npx npm@11 install       # once, see "Shared scripts" below
+npm test                 # the server, inside the Cloudflare Workers runtime
+npm run e2e              # two real browsers sharing a script (needs Playwright, about a minute)
+```
+
+### Where things are
+
+| Path | What it is |
+| --- | --- |
+| `main.js`, `preload.js` | The Electron app: window, menus, file dialogs, saving, export; the small API the page uses |
+| `src/` | The app itself, plain ES modules with no framework and no build step |
+| `src/js/store.js` | State, undo and autosave |
+| `src/js/views/` | The Series, Characters, Locations and script screens |
+| `src/js/platform-web.js` | The web app's stand-in for `preload.js`, on browser storage |
+| `src/js/collab/` | Shared scripts: `binding.js` (the project ⇄ the shared document), `session.js` (server, WebSocket, offline copy), `online.js` (drafts, commits, sign-in and share dialogs) |
+| `src/js/unreal.js` | The `[actor:…]` cues and the Unreal export |
+| `src/vendor/yjs.mjs` | Yjs and friends, bundled by `npm run vendor`. Generated: don't edit |
+| `src/sw.js`, `src/manifest.webmanifest` | Make the web app installable and work offline |
+| `server/` | The Cloudflare Worker for shared scripts. See [`server/README.md`](server/README.md) |
+| `unreal/` | The Unreal Editor Python importer |
+| `scripts/` | `serve-web.mjs` (`npm run web`), `make-icons.mjs` (`npm run icons`), `vendor.mjs` (`npm run vendor`) |
+| `test/` | Node tests for the sync layer and the Unreal export |
+| `docs/` | Design documents: [collaboration](docs/collaboration-design.md), [Unreal sequences](docs/unreal-sequences-design.md) |
+
+### Working on it
+
+`main` is protected: every change goes through a pull request (see `CLAUDE.md`, Workflow).
+After changing a version of `yjs`, `y-protocols`, `y-indexeddb` or `fractional-indexing` in
+`package.json`, run `npm install` and then `npm run vendor`, and commit `src/vendor/yjs.mjs`.
+
+## Using the desktop app
 
 On first launch Scripto opens a short sample series so there's something to poke at.
 Your project autosaves to a `.scripto` file (JSON). Use **File › Save Project As…** to put it
@@ -53,9 +103,127 @@ To try the web app on this computer, or on a tablet on the same Wi-Fi, run `npm 
 the address it prints. Over plain http, Add to Home Screen and offline mode won't work; that needs
 the https GitHub Pages address.
 
-## Sharing a project with a collaborator
+## Shared scripts (writing together online)
 
-A project is one `.scripto` file, so send it like any attachment.
+When the web app is served by Scripto's own server, a project can be **shared online**: you send
+someone a link and a password, and you both edit the same script. Changes appear for everyone as
+they're committed, and anyone can keep working offline; their changes sync when they reconnect.
+
+**You are the admin.** Only a device with the admin key can share a project and see its
+password. Collaborators can edit, but can't share, change the password or stop sharing.
+
+### Run the server on your computer
+
+```
+cd server
+npx npm@11 install
+```
+
+Create `server/.dev.vars` (git ignores it) with two random secrets, for example from
+`openssl rand -hex 24`:
+
+```
+ADMIN_KEY=<at least 16 characters: you type this into the app once per device>
+SESSION_SECRET=<at least 32 characters: signs sign-in cookies; nobody types it>
+```
+
+Then:
+
+```
+npm run dev
+```
+
+and open `http://localhost:8787`. That one server serves the app and the shared scripts.
+Over plain http it works on this computer only: sign-in cookies need https anywhere else. To
+share with someone on another device, put it on Cloudflare (next section).
+
+### Put it online (quick deploy to Cloudflare)
+
+A manual deploy for trying it out with someone. The automatic deploy pipeline is still to come
+(`docs/collaboration-design.md` §7, step 6). You need a free Cloudflare account.
+
+```
+cd server
+npx wrangler login                                      # opens a browser to sign in to Cloudflare
+npx wrangler deploy --var PBKDF2_ITERATIONS:10000       # uploads the server and the app in src/
+npx wrangler secret put ADMIN_KEY                       # paste a long random string
+npx wrangler secret put SESSION_SECRET                  # paste a different one, 32+ characters
+```
+
+- `deploy` prints the address, `https://scripto.<your-subdomain>.workers.dev`. The first time,
+  Cloudflare may ask you to pick that subdomain.
+- `PBKDF2_ITERATIONS:10000` keeps password checks inside the free plan's 10 ms of CPU per
+  request. On the $5/month plan, leave it out to use the full 100,000 (see the design doc, §10).
+- Generate the secrets with `openssl rand -hex 24`, and keep the admin key somewhere safe: you
+  type it into each of your devices once.
+- To update after pulling new code, run the same `deploy` line again. Shared scripts and their
+  passwords are kept.
+
+### Share a script (admin)
+
+1. **Once per device:** open your address with `/?admin` on the end (for example
+   `https://scripto.<your-subdomain>.workers.dev/?admin`, or `http://localhost:8787/?admin`) and
+   enter the admin key. It's kept in that browser only. **☰ › Remove Admin Key from
+   This Device** takes it off again.
+2. Open the project you want to share, then **☰ › Share Online…**. Enter your name. A password is
+   generated for you: keep it or type your own (at least 10 characters).
+3. Scripto uploads the project and opens the shared copy. Your local copy stays as it was.
+4. Copy the **link** and the **password** and send them separately, for example the link by email and
+   the password by text. Scripto keeps only a scrambled form of the password, so note it down.
+
+### Join a script (collaborator)
+
+Open the link. Scripto asks for your name, so others can see who's here, and the password. After
+that, the script opens straight away on that browser, and it's listed in **☰ › Open Project…**
+with a cloud icon. **Remove** there takes it off this browser only; it stays shared.
+
+### How editing together works
+
+- **Typing is private until you commit it.** What you type in a line stays on your screen until you
+  press Enter or leave the field. Then it replaces that line for everyone. There's no merging
+  letter by letter: **whoever commits last wins.**
+- **If someone commits the line you're typing in,** your text isn't touched. The field gets a
+  dashed outline and a note. **Enter** keeps yours (it's now the latest commit), and **Esc** or
+  **Use theirs** takes theirs.
+- **Adding, moving and deleting** lines, scenes, characters and so on take effect for everyone
+  at once. A line someone else moves keeps any edit you commit to it.
+- **Undo** (Ctrl+Z outside a text field) takes back only your own changes, even after others
+  have made changes since.
+- **The status bar** shows `Live · Dana, Gus` when connected, `Offline: changes will sync` when
+  not, and `Sign in to sync` when the password has changed: click it to enter the new one.
+- **Offline:** the browser keeps its own copy, so the script opens and edits work without a
+  connection. Everything syncs on reconnect, and the later commit wins where two people changed
+  the same line.
+- **Exports, PDF, Fountain, Unreal and Download Project File** work as usual and use what's on
+  your screen.
+- **Save Project As…** in a shared script saves a copy in this browser; the shared script stays
+  open.
+
+### Change the password or stop sharing
+
+A menu for this comes in the next step. Until then, use the server's API with the admin key
+(`<id>` is the last part of the link):
+
+```
+ADMIN_KEY=<the admin key>
+# Change the password: everyone is signed out and needs the new one.
+curl -X POST http://localhost:8787/api/s/<id>/password \
+  -H "Authorization: Bearer $ADMIN_KEY" -H "Content-Type: application/json" \
+  -d '{"password":"a-new-password-here"}'
+
+# List shared scripts, with who's connected.
+curl http://localhost:8787/api/scripts -H "Authorization: Bearer $ADMIN_KEY"
+
+# Stop sharing: deletes it from the server. Each browser keeps its copy as a local project.
+curl -X DELETE http://localhost:8787/api/s/<id> -H "Authorization: Bearer $ADMIN_KEY"
+```
+
+The server also keeps a daily snapshot of each script for 30 days, which the admin can restore;
+`server/README.md` and `docs/collaboration-design.md` §4 list every route.
+
+## Sending a project file
+
+Without the server, a project is one `.scripto` file, so send it like any attachment.
 
 - **Sending from the iPad web app:** ☰ › **Share Project File…**, then pick Mail, Messages or
   AirDrop. In a desktop browser the menu also has **Download Project File**; attach that file.
@@ -66,8 +234,8 @@ A project is one `.scripto` file, so send it like any attachment.
   Scripto asks whether to replace it with the new copy or keep both.
 - **Opening one on the desktop:** **File › Open Project…**.
 
-Sharing sends a copy. Edits don't sync, so take turns: one person edits, then sends the file
-back.
+Sending a file sends a copy. Edits don't sync, so take turns: one person edits, then sends the file
+back. To edit together, use a shared script (above).
 
 ## Build
 
@@ -153,15 +321,3 @@ Scripto can turn an episode into rough-draft Level Sequences in Unreal Engine 5.
 directions, link characters, locations and animations to Unreal assets in **Series › Unreal
 Engine**, then use **File › Export Episode for Unreal…** and run the importer in the editor.
 See [`unreal/README.md`](unreal/README.md).
-
-## Layout
-
-- `main.js`: window, menu, file dialogs, saving and export
-- `preload.js`: the small API the page uses to talk to `main.js`
-- `src/js/platform-web.js`: the same API for the web app, on browser storage;
-  `src/sw.js` and `src/manifest.webmanifest` make it installable and offline
-- `scripts/`: `serve-web.mjs` (`npm run web`), and `make-icons.mjs`, which draws `src/icons/`
-- `unreal/`: the Unreal Editor Python importer for **Export Episode for Unreal**
-- `src/`: the page (no framework): `js/store.js` holds state, undo and autosave;
-  `js/unreal.js` parses the `[actor:…]` cues and builds the Unreal export;
-  `js/views/` has the Series, Characters, Locations and script screens

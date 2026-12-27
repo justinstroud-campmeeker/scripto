@@ -167,12 +167,16 @@ today's snapshot undo.
   next one), on leaving any field, and on closing or hiding the tab. Committing writes the field
   to the shared document, so it replaces the line for everyone.
 - **When someone else commits the line you're drafting,** your field isn't touched: you keep
-  your draft. The field gets a small note, "Gus changed this line", with **Show theirs**. Escape
-  drops your draft and takes their version. Enter commits yours, and as the later commit it
-  replaces theirs.
-- **Re-rendering** skips the focused field. Remote changes elsewhere (new lines, reordering,
-  other lines' text) still re-render as usual, so there's no caret to rescue and no interrupted
-  composition.
+  your draft. The field gets a dashed outline and a note, "Someone else changed this line",
+  with **Use theirs (Esc)**. Step 4 puts the person's name in it. Escape drops your draft and
+  takes their version. Enter commits yours, and as the later commit it replaces theirs.
+- **Re-rendering** keeps the focused field. The views re-render as usual, then the person's own
+  element, with its draft, caret and selection, goes back in place of the fresh one. Remote
+  changes elsewhere (new lines, reordering, other lines' text) show as usual. One known limit:
+  the element leaves the page for a moment, so an IME composition in progress (Japanese, Chinese
+  and so on) is interrupted by a remote change.
+- **Starting offline:** a browser that has opened shared scripts before opens them from its own
+  copy even when the server can't be reached, and syncs once it can.
 
 ---
 
