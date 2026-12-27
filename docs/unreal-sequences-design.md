@@ -1,7 +1,8 @@
 # Scripto → Unreal Engine 5: rough-draft Level Sequences
 
 Status: proposal. Nothing here is built yet. The UE Python sketches have not been run in an editor.
-Target: UE 5.4–5.6 with the Python Editor Script Plugin enabled.
+Target: UE 5.4–5.6 with the Python Editor Script Plugin enabled. §5.6 adds generated motion with
+NVIDIA Kimodo, which works on any of these versions run outside the editor, and inside Sequencer from 5.9.
 
 ---
 
@@ -168,6 +169,17 @@ add verbs without changing Scripto. Scripto only warns about verbs it doesn't kn
 
 Parentheticals: the manifest can map them to actions (`entering → enter`, `sighs → gesture sigh`),
 so existing scripts get some movement with no cues at all.
+
+**Style phrases (for generated motion, §5.6).** Any action can end with a quoted description of how
+it is done, and `do` takes a description on its own:
+
+```
+[[Dana: walk to Fridge "stomping, annoyed"]]
+[[Gus: do "slowly lowers the burrito, never breaking eye contact" 2s]]
+```
+
+With hand-made catalog clips the phrase is ignored, apart from choosing a tagged variant when one
+matches. With Kimodo it becomes the text prompt. Scripto only checks that the quotes are closed.
 
 ### 3.4 Timing and sound
 
@@ -499,6 +511,87 @@ def build_camera(seq, shot, ctx):
 | `key_transform` | channel order of `get_all_channels()` on a transform section (Location XYZ, Rotation XYZ = roll/pitch/yaw, Scale XYZ) and setting interpolation per key |
 | `set_ease` | section easing fields |
 
+### 5.6 Generated motion with NVIDIA Kimodo (UE 5.9)
+
+Kimodo is NVIDIA's open text-to-motion model (`nv-tlabs/kimodo`, NVIDIA Open Model License). It
+generates skeletal body motion from a text prompt plus optional constraints: a path, key poses at
+given frames, and a duration. UE 5.9 ships an **experimental** plugin that runs it inside Sequencer.
+Epic's release notes call the plugin GaiA, and a 5.9 Preview 2 post called it AnimGenOffline. I
+haven't confirmed how those names relate.
+
+Kimodo needs nearly the same inputs the pipeline already produces:
+
+| Kimodo input | Produced by |
+| --- | --- |
+| Path (spline or waypoints) | `blocking.py`: start and end marks of `walk to`, `enter`, `exit`; v2 can route around props |
+| Key poses at frames | `at`, `sit Chair`, `turn to Gus`: the pose and position the character must reach by that time |
+| Duration | `schedule.py`: the action's start and end |
+| Text prompt | verb + style phrase (§3.3), else a default built from the verb and the character's traits ("easily rattled" → "nervously") |
+
+For a speaking character with no action cue, the line text and the parenthetical can go into a
+prompt for a talking gesture ("gestures while saying: It's a fire hazard.").
+
+#### Motion providers
+
+The importer picks a **motion provider** for each action. The manifest sets a series default, and
+the `actions` table can override it for one verb:
+
+```jsonc
+"motion": {
+  "default": "catalog",                 // catalog | kimodo_offline | kimodo_sequencer
+  "by_verb": { "walk": "kimodo_offline", "do": "kimodo_offline", "gesture": "kimodo_offline" },
+  "kimodo": {
+    "model": "Kimodo-SOMA-RP-v1",
+    "retargeter": "/Game/Pipeline/Scripto/RTG_SOMA_to_MH",
+    "cache": "/Game/Animations/Generated/Kimodo",
+    "seed": 1
+  }
+}
+```
+
+1. **`catalog`**: the hand-made clips from §4.3. These are always the fallback.
+2. **`kimodo_offline`**: works today and is the recommended starting point.
+   - A small runner (`Content/Python/scripto/kimodo_runner.py`) reads the scheduled plan and runs
+     Kimodo outside the editor as a separate process, one job per action.
+   - The import step brings in each result, retargets it from Kimodo's skeleton to MetaHuman with
+     the IK Retargeter, and uses it exactly like a catalog clip.
+   - The runner doesn't import `unreal`, so it can run on a separate GPU machine.
+   - Cost: the official repo needs about 17 GB of GPU memory, mostly for the text encoder. Running
+     the text encoder on the CPU brings that under 3 GB.
+3. **`kimodo_sequencer`**: once verified, this is the cleanest option.
+   - The importer creates the 5.9 plugin's generation section on the character binding, filled in
+     with the spline, key poses and text, and Sequencer generates the motion in place.
+   - **Not verified:** Epic says 5.9 broadened Python coverage for Sequencer and animation, but I
+     found no Python reference for this plugin. Until the spike confirms one, treat this option as
+     unavailable.
+
+#### Caching and determinism
+
+Each generated clip is cached under a hash of everything that shaped it: provider, model version,
+prompt, constraints with marks resolved to positions, duration, skeleton and seed. Re-importing
+reuses cached clips, so takes the artist already liked don't change. Editing one cue regenerates
+only that action. Two cues give an artist control:
+
+- `[[Dana: walk to Fridge "stomping" take 3]]` changes the seed, giving a different take of the
+  same action.
+- `[[Dana: walk to Fridge !lock]]` freezes the current clip even if its inputs change.
+
+The import report lists every generated clip with its prompt, seed and cache key.
+
+#### Limits to plan around
+
+- **It produces drafts.** NVIDIA's model card says motion doesn't always follow the text, and
+  reviewers of the 5.9 integration call the output a starting point for hand refinement. That fits
+  a rough-draft pipeline, as long as catalog clips stay available as a fallback.
+- **Foot contact after retargeting** isn't covered by the release notes. The spike should check for
+  sliding on a walk, and on a sit or stand.
+- **Interaction between characters** (hand-offs, Dana tracking Gus as he walks in) isn't covered by
+  anything I found. Assume one character at a time, with interaction faked through key poses.
+- **Faces aren't included.** Kimodo generates body motion. Facial animation and lip-sync stay with
+  the dialogue-audio work in §6.
+- **The 5.9 plugin is experimental,** so its API can change between releases. Keep its calls in
+  `compat.py`, like the other version-specific ones.
+
 ---
 
 ## 6. Build order
@@ -515,14 +608,21 @@ def build_camera(seq, shot, ctx):
    counts.
 5. **Importer v2:** explicit camera cues and moves, `at/enter/exit/walk/turn/sit/stand/gesture`,
    SFX, parenthetical aliases.
-6. **Later:** per-line dialogue audio (table read or TTS) for real timing; MetaHuman facial and
+6. **Generated motion (§5.6):** style phrases in `cues.js`, then the `kimodo_offline` provider with
+   caching, starting with `walk` and `do`. Add a Kimodo check to the spike: a walk and a sit
+   retargeted to MetaHuman, checked for foot sliding, and whether the 5.9 plugin can be driven from
+   Python. Switch verbs to `kimodo_sequencer` only after that.
+7. **Later:** per-line dialogue audio (table read or TTS) for real timing; MetaHuman facial and
    lip-sync from that audio; head look-at with Control Rig; checking cameras against walls; an
    optional pass where an LLM suggests cues from character traits as *suggestions the writer
    accepts*, emitting the same `[[ ]]` syntax so nothing downstream changes.
 
 ## 7. Open questions (defaults assumed above)
 
-- **UE version.** 5.4–5.6 is assumed. This decides most of `compat.py`.
+- **UE version.** 5.4–5.6 is assumed. This decides most of `compat.py`. Moving to 5.9 is only
+  required for the `kimodo_sequencer` provider.
+- **GPU for Kimodo.** Is there a machine with about 17 GB of GPU memory, or should the runner
+  default to the CPU text encoder (slower, under 3 GB)?
 - **Characters.** MetaHumans are assumed. Mannequin-based stand-ins work the same way with
   `anim_component` left empty.
 - **One map per location, or one map with sublevels.** Either works, but the importer only builds
