@@ -384,6 +384,38 @@ describe('the admin', () => {
   });
 });
 
+describe('nothing secret leaves the server', () => {
+  it('no response carries the password, its hash, or the server secrets', async () => {
+    const id = await share();
+    const cookie = await signIn(id);
+    const asGuest = { Cookie: cookie };
+    const responses = [
+      await post(`/api/s/${id}/login`, { password: PASSWORD }),
+      await api(`/api/s/${id}/session`, { headers: asGuest }),
+      await api(`/api/s/${id}/export`, { headers: asGuest }),
+      await api(`/api/s/${id}/status`, { headers: ADMIN }),
+      await api(`/api/s/${id}/snapshots`, { headers: ADMIN }),
+      await api('/api/scripts', { headers: ADMIN }),
+      await post(`/api/s/${id}/settings`, { allowDownload: true }, ADMIN),
+    ];
+    for (const res of responses) {
+      const text = `${[...res.headers].map(([k, v]) => `${k}: ${v}`).join('\n')}\n${await res.text()}`;
+      for (const secret of [PASSWORD, 'pbkdf2', '"salt"', '"hash"', 'test-admin-key-0123456789', 'test-session-secret-0123456789abcdef']) {
+        expect(text, `${res.url} must not contain ${secret}`).not.toContain(secret);
+      }
+    }
+  });
+
+  it('a collaborator\'s session opens nothing meant for the admin', async () => {
+    const id = await share();
+    const asGuest = { Cookie: await signIn(id), 'Content-Type': 'application/json', Origin: BASE };
+    for (const [method, path] of [['GET', '/api/scripts'], ['GET', `/api/s/${id}/status`], ['GET', `/api/s/${id}/snapshots`], ['POST', `/api/s/${id}/password`], ['POST', `/api/s/${id}/restore`], ['POST', `/api/s/${id}/settings`], ['DELETE', `/api/s/${id}`]]) {
+      const res = await api(path, { method, headers: asGuest, body: method === 'POST' ? JSON.stringify({ password: 'taken-over-123', snapshot: 1 }) : undefined });
+      expect(res.status, `${method} ${path}`).toBe(401);
+    }
+  });
+});
+
 describe('details', () => {
   it('every API response carries the server time', async () => {
     const res = await api('/api/time');

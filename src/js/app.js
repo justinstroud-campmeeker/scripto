@@ -61,6 +61,53 @@ function applyFocus(key, caret) {
   }
 }
 
+/**
+ * Top of the activity bar, only while a shared script is open: a hollow green ring when live
+ * and alone, a solid green dot with a count when others are here, amber when offline, red
+ * when it needs attention.
+ */
+function renderLiveIndicator() {
+  let el = els.activity.querySelector('.live-indicator');
+  if (!state.online || !state.project) {
+    el?.remove();
+    return;
+  }
+  if (!el) {
+    el = h('div', { class: 'live-indicator', role: 'status' });
+    els.activity.prepend(el);
+  }
+  const others = state.status === 'live' ? othersHere() : [];
+  const kind =
+    state.status === 'live' ? (others.length ? 'together' : 'alone')
+      : state.status === 'connecting' || state.status === 'offline' ? 'offline'
+        : 'problem';
+  const title = {
+    together: `Live: saving to the shared script. Here now: ${others.join(', ')}`,
+    alone: 'Live: saving to the shared script. Nobody else is here right now.',
+    offline: state.status === 'connecting' ? 'Connecting to the shared script…' : 'Offline: your changes are kept and will sync when you reconnect.',
+    problem: state.status === 'signin' ? 'Not syncing: sign in again (click the status bar).' : 'This script is no longer shared.',
+  }[kind];
+  el.className = `live-indicator ${kind}${el.classList.contains('pulse') ? ' pulse' : ''}`;
+  el.title = title;
+  el.setAttribute('aria-label', title);
+  el.replaceChildren(h('span', { class: 'live-dot' }), others.length ? h('span', { class: 'live-count' }, String(others.length)) : null);
+}
+
+/** "Gus joined": a small note beside the indicator for a few seconds, and a pulse. */
+function announce(text) {
+  renderLiveIndicator();
+  const el = els.activity.querySelector('.live-indicator');
+  if (!el) return;
+  el.classList.remove('pulse');
+  void el.offsetWidth; // restart the animation
+  el.classList.add('pulse');
+  document.querySelector('.live-note')?.remove();
+  const r = el.getBoundingClientRect();
+  const note = h('div', { class: 'live-note', role: 'status', style: { top: `${Math.round(r.top + r.height / 2)}px`, left: `${Math.round(r.right + 6)}px` } }, text);
+  document.body.append(note);
+  setTimeout(() => note.remove(), 4000);
+}
+
 function renderActivity() {
   els.activity.replaceChildren(
     ...SECTIONS.map((s, i) =>
@@ -181,6 +228,7 @@ function renderStatus() {
       : h('span', { class: `status-save ${state.status}` }, h('span', { class: 'status-dot' }), labels[state.status]),
   ];
   els.status.replaceChildren(...parts.filter(Boolean));
+  renderLiveIndicator();
 }
 
 function renderAll() {
@@ -196,6 +244,7 @@ function renderAll() {
 
   els.app.classList.toggle('no-sidebar', !state.ui.sidebar);
   renderActivity();
+  renderLiveIndicator();
   renderSidebar(els.sidebar);
   renderEditor();
   renderStatus();
@@ -468,6 +517,7 @@ window.scripto.onMenu(handleMenu);
 async function init() {
   const online = await initOnline({
     showProject,
+    announce,
     // The admin stopped sharing: keep this browser's copy as a local project.
     async keepLocalCopy(title, data) {
       const file = await window.scripto.saveCopy(title || 'Shared script', data);

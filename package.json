@@ -11,7 +11,8 @@
     "icons": "node scripts/make-icons.mjs",
     "dist:mac": "electron-builder --mac --arm64",
     "dist:win": "electron-builder --win --x64",
-    "vendor": "node scripts/vendor.mjs"
+    "vendor": "node scripts/vendor.mjs",
+    "security": "node scripts/security-check.mjs"
   },
   "author": "Justin Stroud",
   "license": "UNLICENSED",

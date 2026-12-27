@@ -27,7 +27,7 @@ const ADMIN_KEY = 'scripto.adminKey';
 const ID_PATTERN = /^[A-Za-z0-9_-]{22}$/;
 
 let available = false;
-let app = { showProject() {}, keepLocalCopy() {} };
+let app = { showProject() {}, keepLocalCopy() {}, announce() {} };
 let session = null;
 
 // Typing not yet committed, by field (data-fkey): the edit() function that writes it.
@@ -58,6 +58,21 @@ export const onlineAvailable = () => available;
 export const isAdmin = () => Boolean(localStorage.getItem(ADMIN_KEY));
 export const isValidId = (id) => ID_PATTERN.test(id || '');
 export const othersHere = () => (session ? session.others() : []);
+
+// Who was here at the last check, to announce people joining and leaving. On connecting, the
+// server sends the people already here before the first sync completes, so only changes
+// while live are real arrivals and departures.
+let lastNames = new Set();
+let liveSince = 0;
+
+function noteArrivals() {
+  const names = new Set(othersHere());
+  if (liveSince) {
+    for (const n of names) if (!lastNames.has(n)) app.announce(`${n} joined`);
+    for (const n of lastNames) if (!names.has(n)) app.announce(`${n} left`);
+  }
+  lastNames = names;
+}
 
 /** After every render: redraw who's where, and say where this person is now. */
 export function afterRender() {
@@ -100,13 +115,18 @@ export async function openOnline(id) {
     onStatus: (status) => {
       if (session !== s) return;
       state.status = status;
+      liveSince = status === 'live' ? Date.now() : 0;
       refreshStatus();
     },
     onRemote: (project, tr) => session === s && onRemote(tr),
     onSignIn: () => session === s && signInAgain(),
     onStopped: () => session === s && stoppedSharing(),
   });
-  s.awareness.on('change', () => session === s && refreshStatus());
+  s.awareness.on('change', () => {
+    if (session !== s) return;
+    noteArrivals();
+    refreshStatus();
+  });
 
   let haveCopy = false;
   try {
@@ -149,6 +169,9 @@ export async function openOnline(id) {
 
   leaveOnline();
   session = s;
+  // The first connection may already be live: the status callback ignored it until now.
+  liveSince = s.status === 'live' ? Date.now() : 0;
+  lastNames = new Set(s.others());
   startPresence(s.awareness);
   state.online = { id, title: project.series?.title || '' };
   state.status = s.status;
@@ -172,6 +195,8 @@ export function leaveOnline() {
   pending.clear();
   bases.clear();
   conflicts.clear();
+  lastNames = new Set();
+  liveSince = 0;
 }
 
 // -------------------------------------------------- drafts and commits --

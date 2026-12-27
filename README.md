@@ -25,7 +25,8 @@ npm start
 ### Run the tests
 
 ```
-npm test                 # the app's logic: sync layer and Unreal export (Node's test runner)
+npm run security         # no secrets in the repo, only the app in src/, the page's defences
+npm test                 # the app's logic: sync layer, Unreal and subtitles export (Node's test runner)
 cd server
 npx npm@11 install       # once, see "Shared scripts" below
 npm test                 # the server, inside the Cloudflare Workers runtime
@@ -54,6 +55,11 @@ npm run e2e              # two real browsers sharing a script (needs Playwright,
 ### Working on it
 
 `main` is protected: every change goes through a pull request (see `CLAUDE.md`, Workflow).
+GitHub runs `.github/workflows/checks.yml` on every pull request and again after each merge to
+`main`: **Security** (`npm run security` plus a gitleaks scan of the whole history), **App tests**,
+**Server tests** and **Browser tests**. To make a pull request wait until they pass, add those
+four as required status checks in **Settings › Branches** (the rule for `main` › **Require
+status checks to pass before merging**).
 After changing a version of `yjs`, `y-protocols`, `y-indexeddb` or `fractional-indexing` in
 `package.json`, run `npm install` and then `npm run vendor`, and commit `src/vendor/yjs.mjs`.
 
@@ -193,6 +199,11 @@ with a cloud icon. **Remove** there takes it off this browser only; it stays sha
   at once. A line someone else moves keeps any edit you commit to it.
 - **Undo** (Ctrl+Z outside a text field) takes back only your own changes, even after others
   have made changes since.
+- **The live indicator,** at the top of the left-hand bar, shows only in a shared script: a
+  hollow green ring when you're live and saving to the shared script on your own, a solid green
+  dot with a count when others are here too, amber when offline (your changes are kept and
+  sync later), and red when it needs you (sign in again). When someone joins or leaves, it pulses
+  and a small note beside it says so for a few seconds. Hover over it for the details.
 - **Who's where:** each person gets a colour. The line or field someone is in has an outline in
   their colour with their name on it, and the sidebar shows a dot on the scene they're on.
 - **The status bar** shows `Live · Dana, Gus` when connected, `Offline: changes will sync` when
@@ -204,6 +215,19 @@ with a cloud icon. **Remove** there takes it off this browser only; it stays sha
   your screen.
 - **Save Project As…** in a shared script saves a copy in this browser; the shared script stays
   open.
+
+### What collaborators can and can't see
+
+Someone with the link and password gets the script itself (to read, edit, export and
+download) and the names of the people in it. They never get the admin key, the server's
+secrets, or the password's stored form, and every admin route refuses their session. The
+admin key lives only in the browsers you entered it in. Use **Remove Admin Key from This
+Device** on a computer you share. The page only runs the app's own files, and text from a script
+always reaches the screen as text, so nothing a collaborator types can run as code in your
+browser. `npm run security` and the server tests check all of this on every pull request.
+
+Anyone with the link and password can also change or delete what's in the script. If that
+happens, **Sharing Settings… › Daily snapshots** brings back an earlier version.
 
 ### Admin tools
 
