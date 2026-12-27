@@ -1,0 +1,81 @@
+# Runs on every pull request, and again on main after each merge.
+# To make a pull request wait for these, add them as required status checks:
+# Settings › Branches › the rule for main › Require status checks to pass before merging.
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  security:
+    name: Security
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # gitleaks reads the whole history, not just the latest commit
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      # Scripto's own rules: no secrets tracked, only the app in src/ (published to everyone),
+      # the CSP, and no HTML built from strings. See scripts/security-check.mjs.
+      - run: node scripts/security-check.mjs
+      # A general secret scanner over every commit.
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  app-tests:
+    name: App tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      # The app's tests need no packages: they use Node's test runner and src/vendor.
+      - run: npm test
+
+  server-tests:
+    name: Server tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: npx -y npm@11 ci
+      # Includes the checks that no response carries a password, its hash or a server secret.
+      - run: npm test
+
+  browser-tests:
+    name: Browser tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: npx -y npm@11 ci
+      - run: npx -y npm@11 install --no-save playwright@1
+      - run: npx playwright install --with-deps chromium
+      # Throwaway secrets for the local test server only.
+      - run: |
+          printf 'ADMIN_KEY=%s\nSESSION_SECRET=%s\n' "$(openssl rand -hex 16)" "$(openssl rand -hex 24)" > .dev.vars
+      - run: npm run e2e

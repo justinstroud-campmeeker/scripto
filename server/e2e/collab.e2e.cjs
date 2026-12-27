@@ -81,7 +81,8 @@ async function commitLine(page, n, text) {
     assert.match(url, /\/s\/[A-Za-z0-9_-]{22}$/);
     await admin.keyboard.press('Escape');
     await admin.waitForSelector('.status-save.live');
-    step('the admin shares a project and gets a link');
+    await admin.waitForSelector('.live-indicator.alone');
+    step('the admin shares a project and gets a link; the indicator shows live, alone');
 
     // A collaborator opens the link: a wrong password is refused, the right one opens it.
     await guest.goto(url);
@@ -94,7 +95,11 @@ async function commitLine(page, n, text) {
     await guest.waitForSelector('.status-save.live');
     await guest.waitForFunction(() => document.querySelector('.status-save').textContent.includes('Dana'));
     await admin.waitForFunction(() => document.querySelector('.status-save').textContent.includes('Gus'));
-    step('the collaborator signs in, and each sees the other is here');
+    await admin.waitForSelector('.live-indicator.together');
+    assert.equal(await admin.textContent('.live-indicator .live-count'), '1');
+    await admin.waitForFunction(() => document.querySelector('.live-note')?.textContent === 'Gus joined');
+    if (process.env.SHOTS) await admin.screenshot({ path: `${process.env.SHOTS}/indicator.png`, clip: { x: 0, y: 0, width: 360, height: 120 } });
+    step('the collaborator signs in, each sees the other is here, and the admin is told "Gus joined"');
 
     await guest.click(line(3));
     await admin.waitForSelector('.line-text.peer-here');
@@ -149,6 +154,7 @@ async function commitLine(page, n, text) {
     // The server goes away. Both keep working; the guest even reloads.
     stopServer();
     await guest.waitForSelector('.status-save.offline', { timeout: 20000 });
+    await guest.waitForSelector('.live-indicator.offline');
     await commitLine(guest, 0, 'GUS edited this offline.');
     await commitLine(admin, 5, 'DANA edited this offline.');
     await commitLine(guest, 2, 'Gus offline take.');
