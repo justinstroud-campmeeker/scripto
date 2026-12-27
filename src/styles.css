@@ -840,6 +840,12 @@ button.status-save { border: 0; background: none; color: inherit; font: inherit;
 .btn.danger { border-color: var(--danger); color: var(--danger); background: none; }
 .btn.danger:hover { background: rgba(241, 112, 122, 0.12); }
 
+.activity-list { max-height: 220px; overflow-y: auto; border: 1px solid var(--border); border-radius: 6px; }
+.activity-row { display: flex; gap: 12px; padding: 4px 10px; font-size: 13px; border-top: 1px solid var(--border); }
+.activity-row:first-child { border-top: 0; }
+.activity-when { flex: none; width: 140px; font-size: 12px; }
+.activity-row.wrong-password, .activity-row.locked { color: var(--accent); }
+
 /* The live indicator at the top of the activity bar (shared scripts only). */
 .live-indicator { position: relative; width: 48px; height: 26px; display: grid; place-items: center; flex: none; cursor: default; }
 .live-dot { width: 10px; height: 10px; border-radius: 50%; box-sizing: border-box; }

@@ -210,6 +210,7 @@ server/
 | `POST /api/s/:id/password` | admin key | change the password, which signs everyone out |
 | `POST /api/s/:id/settings` | admin key | `{ allowDownload }` |
 | `GET /api/s/:id/snapshots` | admin key | the snapshot list |
+| `GET /api/s/:id/activity` | admin key | the activity log, newest first (`?limit=`, at most 500) |
 | `POST /api/s/:id/restore` | admin key | `{ snapshot }`: bring one back, live, keeping the state just before as a new snapshot |
 | `DELETE /api/s/:id` | admin key | stop sharing: delete the script on the server |
 

@@ -597,6 +597,38 @@ function section(title, ...children) {
 }
 
 /** Admin, on an open shared script: link, password, snapshots, stop sharing. */
+/** The activity log as short lines, newest first. */
+function activityList(activity) {
+  if (activity == null) return h('p', { class: 'muted' }, 'Not available on this server yet.');
+  if (!activity.length) return h('p', { class: 'muted' }, 'Nothing yet.');
+  const describe = (e) => {
+    const d = e.detail || {};
+    switch (e.kind) {
+      case 'shared': return 'Shared the script';
+      case 'joined': return `${e.who} joined`;
+      case 'left': {
+        const minutes = Math.max(1, Math.round((e.at - (d.since ?? e.at)) / 60000));
+        const stay = minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+        const changes = d.changes ? `, ${d.changes} change${d.changes === 1 ? '' : 's'}` : ', no changes';
+        return `${e.who} left (${stay}${changes})`;
+      }
+      case 'wrong-password': return 'Someone entered a wrong password';
+      case 'locked': return `Sign-in paused after 10 wrong passwords (${d.minutes ?? 15} min)`;
+      case 'password': return 'Password changed';
+      case 'downloads': return d.on ? 'Downloads turned on' : 'Downloads turned off';
+      case 'restored': return `Restored the version from ${formatWhen(d.from)}`;
+      default: return e.kind;
+    }
+  };
+  return h(
+    'div',
+    { class: 'activity-list' },
+    activity.map((e) =>
+      h('div', { class: `activity-row ${e.kind}` }, h('span', { class: 'activity-when muted' }, formatWhen(e.at)), h('span', null, describe(e))),
+    ),
+  );
+}
+
 export async function showSharingSettings() {
   if (!state.online || !isAdmin()) return;
   const { id } = state.online;
@@ -606,8 +638,14 @@ export async function showSharingSettings() {
 
   let status = null;
   let snapshots = [];
+  let activity = [];
   try {
-    [status, { snapshots }] = await Promise.all([adminApi(`/api/s/${id}/status`), adminApi(`/api/s/${id}/snapshots`)]);
+    [status, { snapshots }, { activity }] = await Promise.all([
+      adminApi(`/api/s/${id}/status`),
+      adminApi(`/api/s/${id}/snapshots`),
+      // A server deployed before the activity log has no such route: show the rest anyway.
+      adminApi(`/api/s/${id}/activity?limit=100`).catch(() => ({ activity: null })),
+    ]);
   } catch (err) {
     body.replaceChildren(h('div', { class: 'form-error' }, err instanceof ApiError ? err.message : 'The server can’t be reached right now.'));
     return;
@@ -682,6 +720,7 @@ export async function showSharingSettings() {
     section('Link', h('div', { class: 'share-row' }, h('code', { class: 'share-value' }, url), copyButton('Copy', url))),
     h('p', { class: 'muted small' }, `Connected now: ${people}. Shared ${formatWhen(status.created)}, last changed ${formatWhen(status.updated)}.`),
     section('Password', h('p', { class: 'muted small' }, 'The current password can’t be shown: Scripto only keeps a scrambled form of it. Set a new one to send again.'), pwForm, pwMessage),
+    section('Activity', h('p', { class: 'muted small' }, 'Who visited and what changed, kept for 30 days. Only you can see this.'), activityList(activity)),
     section('Daily snapshots', h('p', { class: 'muted small' }, 'One a day while the script changes, kept for 30 days.'), snapshotList),
     section(
       'Stop sharing',
