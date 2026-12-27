@@ -48,7 +48,7 @@ npm run e2e              # two real browsers sharing a script (needs Playwright,
 | `src/sw.js`, `src/manifest.webmanifest` | Make the web app installable and work offline |
 | `server/` | The Cloudflare Worker for shared scripts. See [`server/README.md`](server/README.md) |
 | `unreal/` | The Unreal Editor Python importer |
-| `scripts/` | `serve-web.mjs` (`npm run web`), `make-icons.mjs` (`npm run icons`), `vendor.mjs` (`npm run vendor`) |
+| `scripts/` | `serve-web.mjs` (`npm run web`), `make-icons.py` (`npm run icons`, needs Python with Pillow), `vendor.mjs` (`npm run vendor`) |
 | `test/` | Node tests for the sync layer and the Unreal export |
 | `docs/` | Design documents: [collaboration](docs/collaboration-design.md), [Unreal sequences](docs/unreal-sequences-design.md) |
 
@@ -374,7 +374,9 @@ See [`unreal/README.md`](unreal/README.md).
 - `preload.js`: the small API the page uses to talk to `main.js`
 - `src/js/platform-web.js`: the same API for the web app, on browser storage;
   `src/sw.js` and `src/manifest.webmanifest` make it installable and offline
-- `scripts/`: `serve-web.mjs` (`npm run web`), and `make-icons.mjs`, which draws `src/icons/`
+- `scripts/`: `serve-web.mjs` (`npm run web`), and `make-icons.py`, which builds `src/icons/` and
+  `build/icon.png` (the desktop icon) from `build/icon-source.png`. To change the icon, replace that
+  file and run `npm run icons`
 - `unreal/`: the Unreal Editor Python importer for **Export Episode for Unreal**
 - `src/`: the page (no framework): `js/store.js` holds state, undo and autosave;
   `js/unreal.js` parses the `[actor:…]` cues and builds the Unreal export;
