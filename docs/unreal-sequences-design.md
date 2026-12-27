@@ -406,6 +406,8 @@ version can show "script changed since this scene was promoted".
    (Control Rig), nominal-duration reflow.
 4. **Sound and faces.** Scratch TTS per line, audio tracks, lip-sync curves on MetaHumans,
    one map per episode with sublevels and a playable episode master.
+5. **Generated motion (section 10).** Kimodo clips for animation names that have no clip, run
+   outside the editor first. The 5.9 Sequencer plugin comes once its Python API is confirmed.
 
 ---
 
@@ -421,3 +423,135 @@ version can show "script changed since this scene was promoted".
   typo detection but means more typing.
 - **Should cues be visible to non-technical collaborators?** If the iPad writers never want
   to see them, the editor needs a "hide cues" toggle as well as the PDF option.
+
+---
+
+## 10. Generated motion with NVIDIA Kimodo (UE 5.9)
+
+Status: proposal, not built. This section is written against the export that is built
+(`src/js/unreal.js`, `unreal/`), not the larger design in sections 3–7.
+
+**Kimodo** is NVIDIA's open text-to-motion model (`nv-tlabs/kimodo`, NVIDIA Open Model
+License). From a text prompt, it generates skeletal body motion, optionally constrained by:
+
+- a duration;
+- a path;
+- key poses at given frames.
+
+UE 5.9 ships an **experimental** plugin that runs it inside Sequencer. Epic's release notes call
+it GaiA, and a 5.9 Preview 2 post called it AnimGenOffline. How those names relate isn't
+confirmed.
+
+### Why it fits the built export
+
+The writer's vocabulary already works as a prompt. Animation names are descriptive
+(`sitting_at_bar_talking_to_left`), and `humanizeCues()` already turns them into words for PDF
+and Fountain. Today a name with no clip in the Animations table plays nothing and produces a
+warning. With Kimodo it can become a generated clip, so a writer can cue a moment before anyone
+has found or captured an animation for it.
+
+### Scripto side: generated rows in the Animations table
+
+The **Animations** table in **Series › Unreal Engine** gets a second kind of row. Today a row
+maps a name to an **asset**. A generated row maps it to a **prompt** instead:
+
+```jsonc
+// unreal.animations[]
+{ "id": "…", "name": "slams_fridge_door", "asset": "" ,
+  "generate": { "prompt": "slams the fridge door shut, annoyed", "seconds": 2.5, "take": 1 } }
+```
+
+- `prompt` defaults to the humanized name ("slams fridge door"), so most rows need only a length.
+- `take` changes the random seed, giving a different take of the same motion.
+- A row with both an asset and `generate` uses the asset. Clearing the asset falls back to the
+  prompt.
+- A project option, **Generate unmapped animations**, treats every name used in the script with
+  no row as a generated row with default values. The mapping page's existing list of unmapped
+  names shows these as "generated".
+- `normalizeUnreal()` must keep `generate` (strings and finite numbers only, `seconds` within
+  0.5–20).
+
+The plan's anim entries gain a `generate` object and a `cacheKey` next to `name` and
+`posture`, and `PLAN_VERSION` goes to 3. `posture` still comes from the name, as now. It also
+goes into the prompt's constraints: the clip must start and end in that posture, so the
+crossfade into and out of the character's sitting or standing idle stays clean.
+
+### Unreal side: three motion sources
+
+1. **Asset**: today's behaviour, and the fallback for everything below.
+2. **Kimodo outside the editor**: works today, and is where to start.
+   - A runner, `unreal/kimodo_runner.py`, reads a plan and generates one clip for each
+     `cacheKey` it hasn't generated before. It doesn't import `unreal`, so it can run on another
+     machine with a big GPU.
+   - On the next import, `build.py` brings each new clip in as an animation on Kimodo's
+     skeleton. It retargets that to the character's skeleton with an IK Retargeter set in the
+     mapping, using the batch retarget API, and plays the result like any mapped clip.
+   - A clip that hasn't been generated yet is a warning ("run the Kimodo runner"), and the
+     character holds their idle, as with any missing animation now.
+3. **The UE 5.9 Sequencer plugin**: cleanest, but not verified.
+   - Instead of importing a clip, `build.py` would add the plugin's generation section to the
+     character's binding, filled in with the prompt, the length and the start pose (the
+     character's mark), and let Sequencer generate the motion.
+   - Epic says 5.9 broadened Python coverage for Sequencer and animation, but no Python reference
+     for this plugin turned up. Treat this source as unavailable until a spike shows it can be
+     scripted.
+
+This is one deliberate exception to the README's rule that the importer creates no assets
+other than sequences and placeholder audio. Generated clips go under
+`<contentPath>/<Series>/Kimodo/`, outside the episode folders. Unlike sequences, re-importing
+**keeps** them.
+
+### Caching and takes
+
+`cacheKey` is a hash of everything that shapes a clip:
+
+- prompt, seconds, posture and take;
+- model version;
+- target skeleton.
+
+Re-importing reuses cached clips, so a take someone liked doesn't change under them. Editing one
+row regenerates only that row. The import report lists every generated clip with its prompt,
+take and cache key.
+
+### Hardware
+
+The official repo needs about 17 GB of GPU memory, mostly for the text encoder. Running the
+text encoder on the CPU brings that under 3 GB, at the cost of speed. Community ports such as
+`kimodo.cpp` claim less. The runner should default to the official repo with a flag for the CPU
+encoder.
+
+### Later, once characters move
+
+Section 3's `walk to`, `enter` and `exit` would give Kimodo its strongest constraint: a path
+from the start mark to the end mark, with a key pose at the end. That would replace walk loops
+sliding along a straight line. Until characters move, generated clips are in place, like every
+clip now.
+
+### Limits to plan around
+
+- **It produces drafts.** NVIDIA's model card says motion doesn't always follow the prompt, and
+  reviews of the 5.9 integration call the output a starting point for hand work. That fits a
+  rough-draft export, as long as mapped assets stay the fallback.
+- **Foot contact after retargeting** isn't covered in the release notes. The spike should check
+  for sliding on a sit, a stand and a gesture.
+- **Interaction between characters** (hand-offs, reacting to each other) isn't covered by
+  anything found so far. Assume one character at a time.
+- **Faces aren't included.** Kimodo generates body motion only, like the current export.
+- **The 5.9 plugin is experimental,** so its API can change between releases. Keep its calls in
+  one place, as with the other version-specific calls.
+
+### Spike (about a day)
+
+1. Run the official Kimodo repo on three prompts from the sample script (a sit, a gesture, a
+   reaction) and confirm what format and skeleton it writes.
+2. Retarget the results to a MetaHuman and check foot contact and the crossfade into the idles.
+3. In UE 5.9, check whether the generation plugin can be created and filled in from Python.
+
+### Open questions
+
+- **GPU:** is there a machine with about 17 GB of GPU memory, or should the runner default to
+  the CPU text encoder?
+- **UE version:** the export targets 5.2–5.6. Moving to 5.9 is only needed for the Sequencer
+  plugin source.
+- **Generate unmapped animations by default?** On by default makes every cue produce motion;
+  off keeps generation a deliberate choice per row.
