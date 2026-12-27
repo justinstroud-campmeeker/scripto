@@ -31,13 +31,15 @@ SESSION_SECRET=<any random string, at least 32 characters>
 npm run dev        # http://localhost:8787
 ```
 
-The app is at `/`. The admin key goes in an `Authorization: Bearer …` header. Until step 3 adds
-the app's side, share scripts with the API directly.
+The app is at `/`. To share scripts from it, open `/?admin` once and enter `ADMIN_KEY`; the root
+README explains sharing and joining. API calls take the admin key in an
+`Authorization: Bearer …` header.
 
 ## Test
 
 ```
 npm test           # Vitest inside the Workers runtime (workerd), with real Durable Objects
+npm run e2e        # two real browsers against a local server; needs Playwright with Chromium
 ```
 
 The tests share scripts, sign in, sync two clients over WebSockets, and check:
