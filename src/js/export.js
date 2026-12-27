@@ -67,40 +67,41 @@ export function toPrintHtml(ep) {
   const { number, series, title } = episodeInfo(ep);
   const body = [];
   body.push(
-    `<section class="title-page"><h1>${esc(series)}</h1><p>Episode ${number}</p>` +
-      (title ? `<p class="ep-title">“${esc(title)}”</p>` : '') +
-      `<p class="date">${esc(new Date().toLocaleDateString())}</p></section>`,
+    `<section class="pdf-title-page"><h1>${esc(series)}</h1><p>Episode ${number}</p>` +
+      (title ? `<p class="pdf-ep-title">“${esc(title)}”</p>` : '') +
+      `<p class="pdf-date">${esc(new Date().toLocaleDateString())}</p></section>`,
   );
   ep.scenes.forEach((scene, i) => {
-    body.push(`<h2 class="scene-heading">${i + 1}. ${esc(sceneHeading(scene, i))}</h2>`);
+    body.push(`<h2 class="pdf-scene-heading">${i + 1}. ${esc(sceneHeading(scene, i))}</h2>`);
     for (const line of scene.lines) {
       const text = humanizeCues(line.text);
       if (!text) continue;
       if (line.type === 'direction') {
-        body.push(`<p class="action">${esc(text)}</p>`);
+        body.push(`<p class="pdf-action">${esc(text)}</p>`);
       } else {
         const { paren, text: speech } = splitParenthetical(text);
         body.push(
-          `<div class="speech"><div class="cue">${esc(characterCue(line))}</div>` +
-            (paren ? `<div class="paren">${esc(paren)}</div>` : '') +
-            (speech ? `<div class="dialogue">${esc(speech)}</div>` : '') +
+          `<div class="pdf-speech"><div class="pdf-cue">${esc(characterCue(line))}</div>` +
+            (paren ? `<div class="pdf-paren">${esc(paren)}</div>` : '') +
+            (speech ? `<div class="pdf-dialogue">${esc(speech)}</div>` : '') +
             '</div>',
         );
       }
     }
   });
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(series)}</title><style>
-  body { font-family: 'Courier Prime', 'Courier New', Courier, monospace; font-size: 12pt; line-height: 1.2; color: #000; margin: 0; }
-  .title-page { text-align: center; padding-top: 3in; break-after: page; }
-  .title-page h1 { font-size: 12pt; font-weight: bold; text-transform: uppercase; margin: 0 0 1.5em; }
-  .title-page p { margin: 0 0 0.6em; }
-  .title-page .date { margin-top: 3em; }
-  .scene-heading { font-size: 12pt; font-weight: bold; margin: 2em 0 1em; break-after: avoid; }
-  .action { margin: 0 0 1em; white-space: pre-wrap; }
-  .speech { margin: 0 0 1em; break-inside: avoid; }
-  .cue { margin-left: 2.2in; }
-  .paren { margin-left: 1.6in; margin-right: 2in; }
-  .dialogue { margin-left: 1in; margin-right: 1.5in; white-space: pre-wrap; }
+  @page { size: letter; margin: 1in 0; }
+  body { font-family: 'Courier Prime', 'Courier New', Courier, monospace; font-size: 12pt; line-height: 1.2; color: #000; margin: 0; padding: 0 1in 0 1.5in; }
+  .pdf-title-page { text-align: center; padding-top: 3in; break-after: page; }
+  .pdf-title-page h1 { font-size: 12pt; font-weight: bold; text-transform: uppercase; margin: 0 0 1.5em; }
+  .pdf-title-page p { margin: 0 0 0.6em; }
+  .pdf-title-page .pdf-date { margin-top: 3em; }
+  .pdf-scene-heading { font-size: 12pt; font-weight: bold; margin: 2em 0 1em; break-after: avoid; }
+  .pdf-action { margin: 0 0 1em; white-space: pre-wrap; }
+  .pdf-speech { margin: 0 0 1em; break-inside: avoid; }
+  .pdf-cue { margin-left: 2.2in; }
+  .pdf-paren { margin-left: 1.6in; margin-right: 2in; }
+  .pdf-dialogue { margin-left: 1in; margin-right: 1.5in; white-space: pre-wrap; }
   </style></head><body>${body.join('\n')}</body></html>`;
 }
 

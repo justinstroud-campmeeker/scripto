@@ -181,7 +181,7 @@ ipcMain.handle('export:pdf', async (_event, { name, html }) => {
     const pdf = await pdfWin.webContents.printToPDF({
       pageSize: 'Letter',
       printBackground: true,
-      margins: { top: 1, bottom: 1, left: 1.5, right: 1 },
+      margins: { top: 1, bottom: 1, left: 0, right: 0 }, // left and right come from the page's padding
       displayHeaderFooter: true,
       headerTemplate: '<div></div>',
       footerTemplate:
