@@ -12,8 +12,11 @@ export const PALETTE = [
 
 export const state = {
   path: null,
+  // A shared script that's open: { id, title }. Null for a project in this browser or on disk.
+  online: null,
   project: null,
-  // saved | pending | saving | error | unsaved
+  // saved | pending | saving | error | unsaved; for a shared script:
+  // connecting | live | offline | signin | stopped
   status: 'saved',
   ui: {
     section: 'episodes',
@@ -249,6 +252,14 @@ export function fixUi() {
   if (ui.speaker !== DIRECTION && !charById(ui.speaker)) ui.speaker = project.characters[0]?.id ?? DIRECTION;
 }
 
+// ----------------------------------------------------------- shared script --
+// While a shared script is open, collab/online.js takes over committing, undo and saving:
+// a commit goes to the shared document, typing waits in its field until it's committed, and
+// undo reverses only this person's own commits.
+
+let shared = null;
+export const setShared = (handler) => (shared = handler);
+
 // ---------------------------------------------------------------- history --
 
 const UNDO_LIMIT = 100;
@@ -257,6 +268,12 @@ const redoStack = [];
 
 /** A structural change: recorded for undo, saved, and re-rendered. */
 export function commit(fn, { rerender = true } = {}) {
+  if (shared) {
+    fn(state.project);
+    shared.commit();
+    if (rerender) render();
+    return;
+  }
   undoStack.push(JSON.stringify(state.project));
   if (undoStack.length > UNDO_LIMIT) undoStack.shift();
   redoStack.length = 0;
@@ -268,12 +285,14 @@ export function commit(fn, { rerender = true } = {}) {
 /** A text edit: saved, but left to the text field's own undo and not re-rendered. */
 export function edit(fn) {
   fn(state.project);
-  scheduleSave();
+  if (shared) shared.draft(fn);
+  else scheduleSave();
 }
 
 export function undo() {
   // An "Undo" toast would now point at the wrong change.
   dismissToast();
+  if (shared) return shared.undo();
   if (!undoStack.length) return false;
   redoStack.push(JSON.stringify(state.project));
   state.project = JSON.parse(undoStack.pop());
@@ -284,6 +303,7 @@ export function undo() {
 
 export function redo() {
   dismissToast();
+  if (shared) return shared.redo();
   if (!redoStack.length) return false;
   undoStack.push(JSON.stringify(state.project));
   state.project = JSON.parse(redoStack.pop());
@@ -318,6 +338,10 @@ export function scheduleSave() {
 }
 
 export function saveNow() {
+  if (shared) {
+    shared.flush();
+    return Promise.resolve();
+  }
   clearTimeout(saveTimer);
   saveTimer = null;
   if (!state.path) return saveChain;
@@ -340,6 +364,7 @@ export function saveNow() {
 
 /** Write any pending change right now (used when the window closes). */
 export function flushSync() {
+  if (shared) return shared.flush();
   if (!saveTimer || !state.path) return;
   clearTimeout(saveTimer);
   saveTimer = null;

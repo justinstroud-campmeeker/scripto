@@ -9,6 +9,10 @@ import { renderCharacters } from './views/characters.js';
 import { renderLocations } from './views/locations.js';
 import { renderScript, focusComposer } from './views/script.js';
 import { exportFountain, exportPdf, exportSubtitles, exportUnreal } from './export.js';
+import {
+  initOnline, onlineAvailable, openOnline, leaveOnline, shareOnline, isAdmin, isValidId,
+  askAdminKey, forgetAdminKey, othersHere, showSignIn,
+} from './collab/online.js';
 
 const els = {
   app: document.getElementById('app'),
@@ -92,6 +96,14 @@ function renderActivity() {
 /** The browser version's stand-in for the File and Edit menus. */
 function showWebMenu(anchor) {
   const { canShare, isTouch } = window.scripto;
+  // Sharing online needs the Scripto server and, on this device, the admin key (see README).
+  const online = onlineAvailable() && isAdmin()
+    ? [
+        '-',
+        state.online ? null : { label: 'Share Online…', action: () => handleMenu('shareOnline') },
+        { label: 'Remove Admin Key from This Device', action: () => handleMenu('forgetAdminKey') },
+      ]
+    : [];
   showMenu(anchor, [
     { label: 'New Project…', hint: keys('Ctrl+N'), action: () => handleMenu('new') },
     { label: 'Open Project…', hint: keys('Ctrl+O'), action: () => handleMenu('open') },
@@ -109,6 +121,7 @@ function showWebMenu(anchor) {
     { label: 'Redo', hint: keys(IS_MAC ? 'Ctrl+Shift+Z' : 'Ctrl+Y'), action: () => handleMenu('redo') },
     '-',
     { label: 'Keyboard Shortcuts', hint: 'F1', action: () => handleMenu('shortcuts') },
+    ...online,
   ].filter(Boolean));
 }
 
@@ -133,13 +146,22 @@ function formatRuntime(seconds) {
 
 function renderStatus() {
   if (!state.project) return;
-  const name = state.path ? state.path.split(/[\\/]/).pop() : 'Unsaved project';
+  const name = state.online
+    ? `Shared: ${state.online.title.trim() || 'Untitled Series'}`
+    : state.path ? state.path.split(/[\\/]/).pop() : 'Unsaved project';
+  const others = othersHere();
   const labels = {
     saved: 'Saved',
     pending: 'Saving…',
     saving: 'Saving…',
     error: 'Save failed',
     unsaved: `Not saved: use ${IS_WEB ? 'Menu' : 'File'} › Save Project As…`,
+    // A shared script
+    connecting: 'Connecting…',
+    live: others.length ? `Live · ${others.join(', ')}` : 'Live',
+    offline: 'Offline: changes will sync',
+    signin: 'Sign in to sync',
+    stopped: 'No longer shared',
   };
   const ep = currentEpisode();
   let info = null;
@@ -151,7 +173,9 @@ function renderStatus() {
     h('span', { class: 'status-file', title: state.path || '' }, name),
     info ? h('span', { class: 'status-info' }, info) : null,
     h('span', { class: 'spacer' }),
-    h('span', { class: `status-save ${state.status}` }, h('span', { class: 'status-dot' }), labels[state.status]),
+    state.status === 'signin'
+      ? h('button', { class: `status-save ${state.status}`, type: 'button', onclick: showSignIn }, h('span', { class: 'status-dot' }), labels.signin)
+      : h('span', { class: `status-save ${state.status}` }, h('span', { class: 'status-dot' }), labels[state.status]),
   ];
   els.status.replaceChildren(...parts.filter(Boolean));
 }
@@ -255,9 +279,17 @@ function loadProject(path, text) {
     alert(`Couldn't open ${path}.\n\n${err.message}`);
     return false;
   }
-  state.project = project;
+  leaveOnline();
   state.path = path;
   state.status = 'saved';
+  showProject(project);
+  return true;
+}
+
+/** Show a project from the start. Shared scripts come here from collab/online.js, already live. */
+function showProject(project) {
+  state.project = project;
+  if (state.online) state.path = null;
   state.ui.episodeId = null;
   state.ui.characterId = null;
   state.ui.locationId = null;
@@ -268,7 +300,6 @@ function loadProject(path, text) {
   resetHistory();
   lastViewKey = null;
   renderAll();
-  return true;
 }
 
 async function openProject() {
@@ -276,6 +307,10 @@ async function openProject() {
   await saveNow();
   const result = await window.scripto.open();
   if (!result) return;
+  if (result.online) {
+    if (result.online !== state.online?.id) await openOnline(result.online);
+    return;
+  }
   if (loadProject(result.path, result.data)) await window.scripto.adopt(result.path);
 }
 
@@ -297,6 +332,12 @@ async function newProjectFlow() {
 }
 
 async function saveAs() {
+  if (state.online) {
+    // A shared script stays shared; this saves a copy in this browser.
+    const copy = await window.scripto.saveAs(serialize(), { title: 'Save a Copy', name: state.project.series.title });
+    if (copy) toast(`Saved a copy as ${copy}. The shared script is still open.`);
+    return;
+  }
   const path = await window.scripto.saveAs(serialize(), { name: state.project.series.title });
   if (!path) return;
   state.path = path;
@@ -381,6 +422,8 @@ function handleMenu(action) {
       state.ui.sidebar = !state.ui.sidebar;
       return renderAll();
     case 'shortcuts': return showShortcuts();
+    case 'shareOnline': return shareOnline();
+    case 'forgetAdminKey': return forgetAdminKey();
     default: return undefined;
   }
 }
@@ -413,7 +456,25 @@ window.scripto.onMenu(handleMenu);
 // ------------------------------------------------------------------ boot --
 
 async function init() {
+  const online = await initOnline({
+    showProject,
+    // The admin stopped sharing: keep this browser's copy as a local project.
+    async keepLocalCopy(title, data) {
+      const file = await window.scripto.saveCopy(title || 'Shared script', data);
+      loadProject(file, data);
+    },
+  });
+  if (online) {
+    // /s/<id> links arrive as /?s=<id>. /?admin sets up the admin key on this device.
+    const params = new URLSearchParams(location.search);
+    const linked = params.get('s');
+    const wantsAdmin = params.has('admin');
+    if (linked || wantsAdmin) history.replaceState(null, '', location.pathname);
+    if (wantsAdmin) askAdminKey();
+    if (isValidId(linked) && (await openOnline(linked))) return;
+  }
   const initial = await window.scripto.loadInitial();
+  if (online && initial.online && (await openOnline(initial.online))) return;
   if (initial.data != null) {
     if (!loadProject(initial.path, initial.data)) {
       // Leave the unreadable file alone; work on a fresh project until Save As.
