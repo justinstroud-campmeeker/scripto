@@ -67,7 +67,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const waitFor = async (check, what = 'condition', ms = 3000) => {
   const end = Date.now() + ms;
-  while (!check()) {
+  while (!(await check())) {
     if (Date.now() > end) throw new Error(`Timed out waiting for ${what}`);
     await new Promise((r) => setTimeout(r, 10));
   }
@@ -384,6 +384,53 @@ describe('the admin', () => {
   });
 });
 
+describe('the activity log', () => {
+  const activity = async (id) => (await (await api(`/api/s/${id}/activity`, { headers: ADMIN })).json()).activity;
+  const kinds = (log) => log.map((e) => `${e.kind}${e.who ? ` ${e.who}` : ''}`).reverse();
+
+  it('records sharing, visits with their changes, wrong passwords and admin actions', async () => {
+    const id = await share();
+    await post(`/api/s/${id}/login`, { password: 'not-the-password' });
+    await post(`/api/s/${id}/login`, { password: 'also-not-it' }); // the same window: no second line
+    const gus = await connect(id, await signIn(id), 'Gus');
+    gus.commit((p) => (p.episodes[0].scenes[0].lines[0].text = 'One.'));
+    gus.commit((p) => (p.episodes[0].scenes[0].lines[0].text = 'Two.'));
+    await waitFor(async () => kinds(await activity(id)).includes('joined Gus'), 'Gus joined');
+    gus.close();
+    await waitFor(async () => kinds(await activity(id)).includes('left Gus'), 'Gus left');
+    const left = (await activity(id)).find((e) => e.kind === 'left');
+    expect(left.detail.changes).toBe(2);
+    expect(left.detail.since).toBeLessThanOrEqual(left.at);
+    await post(`/api/s/${id}/settings`, { allowDownload: false }, ADMIN);
+    await post(`/api/s/${id}/password`, { password: 'a-brand-new-one' }, ADMIN);
+    const { snapshots } = await (await api(`/api/s/${id}/snapshots`, { headers: ADMIN })).json();
+    await post(`/api/s/${id}/restore`, { snapshot: snapshots.at(-1).id }, ADMIN);
+    expect(kinds(await activity(id))).toEqual(['shared', 'wrong-password', 'joined Gus', 'left Gus', 'downloads', 'password', 'restored']);
+  });
+
+  it('a quick reconnect continues the same visit', async () => {
+    const id = await share();
+    const cookie = await signIn(id);
+    const a = await connect(id, cookie, 'Dana');
+    a.commit((p) => (p.episodes[0].scenes[0].lines[0].text = 'Before.'));
+    await waitFor(async () => kinds(await activity(id)).includes('joined Dana'), 'Dana joined');
+    a.close();
+    await waitFor(async () => kinds(await activity(id)).includes('left Dana'), 'Dana left');
+    const b = await connect(id, cookie, 'Dana');
+    b.commit((p) => (p.episodes[0].scenes[0].lines[0].text = 'After.'));
+    await sleep(100);
+    b.close();
+    await waitFor(async () => (await activity(id)).find((e) => e.kind === 'left')?.detail.changes === 2, 'one visit, two changes');
+    expect(kinds(await activity(id))).toEqual(['shared', 'joined Dana', 'left Dana']);
+  });
+
+  it('is for the admin only', async () => {
+    const id = await share();
+    const res = await api(`/api/s/${id}/activity`, { headers: { Cookie: await signIn(id) } });
+    expect(res.status).toBe(401);
+  });
+});
+
 describe('nothing secret leaves the server', () => {
   it('no response carries the password, its hash, or the server secrets', async () => {
     const id = await share();
@@ -395,6 +442,7 @@ describe('nothing secret leaves the server', () => {
       await api(`/api/s/${id}/export`, { headers: asGuest }),
       await api(`/api/s/${id}/status`, { headers: ADMIN }),
       await api(`/api/s/${id}/snapshots`, { headers: ADMIN }),
+      await api(`/api/s/${id}/activity`, { headers: ADMIN }),
       await api('/api/scripts', { headers: ADMIN }),
       await post(`/api/s/${id}/settings`, { allowDownload: true }, ADMIN),
     ];
@@ -409,7 +457,7 @@ describe('nothing secret leaves the server', () => {
   it('a collaborator\'s session opens nothing meant for the admin', async () => {
     const id = await share();
     const asGuest = { Cookie: await signIn(id), 'Content-Type': 'application/json', Origin: BASE };
-    for (const [method, path] of [['GET', '/api/scripts'], ['GET', `/api/s/${id}/status`], ['GET', `/api/s/${id}/snapshots`], ['POST', `/api/s/${id}/password`], ['POST', `/api/s/${id}/restore`], ['POST', `/api/s/${id}/settings`], ['DELETE', `/api/s/${id}`]]) {
+    for (const [method, path] of [['GET', '/api/scripts'], ['GET', `/api/s/${id}/status`], ['GET', `/api/s/${id}/snapshots`], ['GET', `/api/s/${id}/activity`], ['POST', `/api/s/${id}/password`], ['POST', `/api/s/${id}/restore`], ['POST', `/api/s/${id}/settings`], ['DELETE', `/api/s/${id}`]]) {
       const res = await api(path, { method, headers: asGuest, body: method === 'POST' ? JSON.stringify({ password: 'taken-over-123', snapshot: 1 }) : undefined });
       expect(res.status, `${method} ${path}`).toBe(401);
     }

@@ -13,6 +13,7 @@
 //   GET  /api/s/:id/status              admin   title, last change, who's connected
 //   GET  /api/s/:id/snapshots           admin   daily snapshots
 //   POST /api/s/:id/restore             admin   { snapshot } bring one back
+//   GET  /api/s/:id/activity            admin   the activity log, newest first
 //   DELETE /api/s/:id                   admin   stop sharing: delete it
 //
 // Everything else is the web app, from ../src.
@@ -140,6 +141,8 @@ async function api(request, env, url) {
       return json({ ok: true, ...(await room.status()) });
     case 'GET snapshots':
       return json({ snapshots: await room.listSnapshots() });
+    case 'GET activity':
+      return json({ activity: await room.listActivity(Number(url.searchParams.get('limit')) || 200) });
     case 'POST restore': {
       const { snapshot } = await readJson(request);
       if (!(await room.restore(Number(snapshot)))) throw new HttpError(404, 'No such snapshot.');

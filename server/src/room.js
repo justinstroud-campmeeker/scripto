@@ -6,6 +6,11 @@
 //   updates    Yjs updates since the last compaction, applied in order on load
 //   snapshots  daily copies of the project as plain JSON, kept 30 days
 //   failures   times of recent wrong passwords, for the rate limit
+//   activity   who visited and what the admin did, kept 30 days and at most ACTIVITY_MAX rows
+//
+// The activity log is cheap on storage writes: a visit is one row when someone joins and one
+// when they leave (with how many changes they sent, counted in the socket's attachment rather
+// than written per change), and a reconnect within a couple of minutes continues the visit.
 //
 // The sync protocol is y-protocols' (sync and awareness messages), so a standard Yjs WebSocket
 // provider can talk to it. WebSockets use the Hibernation API: between messages the object can
@@ -27,11 +32,17 @@ const DAY = 24 * 60 * 60 * 1000;
 const SNAPSHOT_DAYS = 30;
 const LOGIN_WINDOW = 15 * 60 * 1000;
 const LOGIN_FAILURES = 10;
+const ACTIVITY_DAYS = 30;
+const ACTIVITY_MAX = 2000;
+const VISIT_GAP = 2 * 60 * 1000; // a reconnect within this continues the same visit
 
 /** WebSocket close codes the client acts on. */
 export const CLOSE_PASSWORD_CHANGED = 4001;
 export const CLOSE_STOPPED_SHARING = 4002;
 export const CLOSE_TOO_LARGE = 4009;
+
+const ACTIVITY_TABLE =
+  'CREATE TABLE IF NOT EXISTS activity (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, kind TEXT NOT NULL, who TEXT NOT NULL, detail TEXT)';
 
 export class ScriptRoom extends DurableObject {
   constructor(ctx, env) {
@@ -42,7 +53,10 @@ export class ScriptRoom extends DurableObject {
     // Presence: the latest awareness entry from each client, kept in memory only. Clients resend
     // theirs every 15 seconds, so after an eviction the list fills again on its own.
     this.awareness = new Map(); // clientID → { clock, state }
-    if (this.ready) this.loadDoc();
+    if (this.ready) {
+      this.sql.exec(ACTIVITY_TABLE); // scripts shared before the log existed
+      this.loadDoc();
+    }
   }
 
   // --------------------------------------------------------------- storage --
@@ -52,6 +66,44 @@ export class ScriptRoom extends DurableObject {
     this.sql.exec('CREATE TABLE IF NOT EXISTS updates (seq INTEGER PRIMARY KEY AUTOINCREMENT, data BLOB NOT NULL)');
     this.sql.exec('CREATE TABLE IF NOT EXISTS snapshots (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, project TEXT NOT NULL)');
     this.sql.exec('CREATE TABLE IF NOT EXISTS failures (at INTEGER NOT NULL)');
+    this.sql.exec(ACTIVITY_TABLE);
+  }
+
+  /** One line in the activity log. `who` is a display name, or '' for the server itself. */
+  log(kind, who = '', detail = null) {
+    this.sql.exec('INSERT INTO activity (at, kind, who, detail) VALUES (?, ?, ?, ?)', Date.now(), kind, who, detail == null ? null : JSON.stringify(detail));
+    this.sql.exec('DELETE FROM activity WHERE id <= (SELECT MAX(id) FROM activity) - ?', ACTIVITY_MAX);
+  }
+
+  listActivity(limit = 200) {
+    if (!this.ready) return [];
+    return this.sql
+      .exec('SELECT id, at, kind, who, detail FROM activity ORDER BY id DESC LIMIT ?', Math.min(Math.max(1, limit | 0), 500))
+      .toArray()
+      .map((r) => ({ ...r, detail: r.detail == null ? null : JSON.parse(r.detail) }));
+  }
+
+  /** Someone's presence appeared: start a visit, or continue one that just ended. */
+  visitStarted(name) {
+    const last = this.sql
+      .exec("SELECT id, at, kind, detail FROM activity WHERE who = ? AND kind IN ('joined', 'left') ORDER BY id DESC LIMIT 1", name)
+      .toArray()[0];
+    if (last?.kind === 'left' && Date.now() - last.at < VISIT_GAP) {
+      const d = JSON.parse(last.detail || '{}');
+      this.sql.exec('DELETE FROM activity WHERE id = ?', last.id);
+      return { since: d.since ?? last.at, changes: d.changes ?? 0 };
+    }
+    if (last?.kind === 'joined') return { since: last.at, changes: 0 }; // here on another connection too
+    this.log('joined', name);
+    return { since: Date.now(), changes: 0 };
+  }
+
+  /** Someone's presence went away: one row with how long they stayed and what they changed. */
+  visitEnded(name, visit) {
+    if (!name || !visit) return;
+    const stillHere = [...this.awareness.values()].some((a) => a.state?.user?.name === name);
+    if (stillHere) return;
+    this.log('left', name, { since: visit.since, changes: visit.changes });
   }
 
   getMeta(key, fallback = null) {
@@ -107,6 +159,7 @@ export class ScriptRoom extends DurableObject {
       this.setMeta('dirty', false);
     }
     this.sql.exec('DELETE FROM snapshots WHERE at < ?', Date.now() - SNAPSHOT_DAYS * DAY);
+    this.sql.exec('DELETE FROM activity WHERE at < ?', Date.now() - ACTIVITY_DAYS * DAY);
   }
 
   takeSnapshot() {
@@ -142,6 +195,7 @@ export class ScriptRoom extends DurableObject {
     Y.applyUpdate(this.doc, update, 'init');
     this.takeSnapshot(); // the state it was shared in, so it can always be restored
     this.setMeta('dirty', false);
+    this.log('shared');
     return { created: now };
   }
 
@@ -165,12 +219,21 @@ export class ScriptRoom extends DurableObject {
     this.sql.exec('DELETE FROM failures WHERE at < ?', now - LOGIN_WINDOW);
     const recent = this.sql.exec('SELECT COUNT(*) AS n, MIN(at) AS first FROM failures').one();
     if (recent.n >= LOGIN_FAILURES) {
+      if (!this.getMeta('lockLogged', false)) {
+        this.setMeta('lockLogged', true);
+        this.log('locked', '', { minutes: LOGIN_WINDOW / 60000 });
+      }
       return { ok: false, limited: true, retryAfter: Math.ceil((recent.first + LOGIN_WINDOW - now) / 1000) };
     }
     if (await verifyPassword(String(password ?? ''), this.getMeta('password'))) {
       return { ok: true, passwordVersion: this.getMeta('passwordVersion') };
     }
     this.sql.exec('INSERT INTO failures (at) VALUES (?)', now);
+    // One log line per window of wrong passwords, not one per guess.
+    if (recent.n === 0) {
+      this.setMeta('lockLogged', false);
+      this.log('wrong-password');
+    }
     return { ok: false };
   }
 
@@ -190,13 +253,17 @@ export class ScriptRoom extends DurableObject {
     this.setMeta('password', password);
     this.setMeta('passwordVersion', this.getMeta('passwordVersion') + 1);
     this.sql.exec('DELETE FROM failures');
+    this.log('password');
     for (const ws of this.ctx.getWebSockets()) ws.close(CLOSE_PASSWORD_CHANGED, 'The password changed.');
     return true;
   }
 
   setSettings({ allowDownload }) {
     if (!this.ready) return false;
-    if (typeof allowDownload === 'boolean') this.setMeta('allowDownload', allowDownload);
+    if (typeof allowDownload === 'boolean' && allowDownload !== this.getMeta('allowDownload', true)) {
+      this.setMeta('allowDownload', allowDownload);
+      this.log('downloads', '', { on: allowDownload });
+    }
     return true;
   }
 
@@ -224,8 +291,9 @@ export class ScriptRoom extends DurableObject {
    */
   restore(snapshotId) {
     if (!this.ready) return false;
-    const row = this.sql.exec('SELECT project FROM snapshots WHERE id = ?', snapshotId).toArray()[0];
+    const row = this.sql.exec('SELECT at, project FROM snapshots WHERE id = ?', snapshotId).toArray()[0];
     if (!row) return false;
+    this.log('restored', '', { from: row.at });
     this.takeSnapshot(); // the state just before, in case the restore was a mistake
     const live = {};
     const binding = new ProjectBinding(this.doc, live);
@@ -246,7 +314,7 @@ export class ScriptRoom extends DurableObject {
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
     this.ctx.acceptWebSocket(server);
-    server.serializeAttachment({ passwordVersion: version, clients: {} });
+    server.serializeAttachment({ passwordVersion: version, clients: {}, names: {}, visits: {}, changes: 0 });
     server.send(encodeMessage(MESSAGE_SYNC, (e) => syncProtocol.writeSyncStep1(e, this.doc)));
     if (this.awareness.size) server.send(encodeAwareness(this.awareness));
     return new Response(null, { status: 101, webSocket: client });
@@ -266,17 +334,38 @@ export class ScriptRoom extends DurableObject {
         const encoder = encoding.createEncoder();
         encoding.writeVarUint(encoder, MESSAGE_SYNC);
         // Updates are applied with this socket as the origin, so onUpdate doesn't echo them back.
-        syncProtocol.readSyncMessage(decoder, encoder, this.doc, ws);
+        const kind = syncProtocol.readSyncMessage(decoder, encoder, this.doc, ws);
         if (encoding.length(encoder) > 1) ws.send(encoding.toUint8Array(encoder));
+        if (kind === syncProtocol.messageYjsUpdate) {
+          // Counted in the socket's attachment, so a change costs no extra storage write.
+          for (const visit of Object.values(attachment.visits || {})) if (visit) visit.changes += 1;
+          ws.serializeAttachment(attachment);
+        }
       } else if (type === MESSAGE_AWARENESS) {
         const entries = decodeAwareness(decoding.readVarUint8Array(decoder));
         for (const { clientID, clock, state } of entries) {
           const known = this.awareness.get(clientID);
           if (known && known.clock >= clock) continue;
-          if (state === null) this.awareness.delete(clientID);
-          else this.awareness.set(clientID, { clock, state });
-          if (state === null) delete attachment.clients[clientID];
-          else attachment.clients[clientID] = clock;
+          attachment.names ||= {};
+          attachment.visits ||= {};
+          const name = attachment.names[clientID];
+          if (state === null) {
+            this.awareness.delete(clientID);
+            delete attachment.clients[clientID];
+            delete attachment.names[clientID];
+            const visit = attachment.visits[clientID];
+            delete attachment.visits[clientID];
+            this.visitEnded(name, visit);
+          } else {
+            this.awareness.set(clientID, { clock, state });
+            attachment.clients[clientID] = clock;
+            const now = String(state.user?.name || '').slice(0, 60);
+            if (now && now !== name) {
+              if (name) this.visitEnded(name, attachment.visits[clientID]);
+              attachment.names[clientID] = now;
+              attachment.visits[clientID] = this.visitStarted(now);
+            }
+          }
         }
         ws.serializeAttachment(attachment);
         this.broadcast(data, ws);
@@ -297,9 +386,10 @@ export class ScriptRoom extends DurableObject {
 
   /** Tell everyone else that this socket's people left, and compact once the room is empty. */
   dropSocket(ws) {
-    const { clients = {} } = ws.deserializeAttachment() || {};
+    const { clients = {}, names = {}, visits = {} } = ws.deserializeAttachment() || {};
     const gone = Object.entries(clients).map(([id, clock]) => ({ clientID: Number(id), clock: clock + 1, state: null }));
     for (const { clientID } of gone) this.awareness.delete(clientID);
+    if (this.ready) for (const id of Object.keys(names)) this.visitEnded(names[id], visits[id]);
     if (gone.length) this.broadcast(encodeAwarenessEntries(gone), ws);
     const others = this.ctx.getWebSockets().filter((s) => s !== ws);
     if (!others.length && this.ready) this.compact();

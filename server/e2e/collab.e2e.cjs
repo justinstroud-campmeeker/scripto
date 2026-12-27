@@ -191,6 +191,11 @@ async function commitLine(page, n, text) {
     admin.on('dialog', (d) => d.accept());
     await menu(admin, 'Sharing Settings…');
     await admin.waitForSelector('.modal .settings-section');
+    const log = await admin.$$eval('.modal .activity-row', (rows) => rows.map((r) => r.textContent));
+    assert(log.some((t) => t.includes('Gus joined')), `the activity log shows Gus joining: ${log.join(' | ')}`);
+    assert(log.some((t) => t.includes('Shared the script')), 'the activity log shows the share');
+    if (process.env.SHOTS) await admin.screenshot({ path: `${process.env.SHOTS}/activity.png` });
+    step('Sharing Settings shows the activity log');
     await admin.fill('.modal .settings-row input', 'a-new-password-1');
     await admin.click('.modal .settings-row button[type=submit]');
     await admin.waitForSelector('.modal-head h2:has-text("Password changed")');

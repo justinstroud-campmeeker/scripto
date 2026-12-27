@@ -240,6 +240,11 @@ On a device with the admin key, the ☰ menu has:
   - **Password**: set a new one, or generate one. Everyone is signed out at once and sees
     "Sign in again"; send them the new password. Their edits so far are kept. The old password
     can't be shown, because Scripto keeps only a scrambled form of it.
+  - **Activity**: who joined and when they left, with how long they stayed and how many changes
+    they made; wrong passwords (one line per 15-minute window) and sign-in pauses; and your own
+    password changes, restores and download setting. Kept 30 days, at most 2,000 entries per
+    script, and only you can see it. It stays well inside Cloudflare's free plan: a visit is two
+    storage writes, whatever is typed during it.
   - **Daily snapshots**: one a day while the script changes, kept 30 days, plus the one from when
     it was shared. **Restore** brings one back for everyone at once, after saving the current
     version as a snapshot, so a restore can itself be undone.
