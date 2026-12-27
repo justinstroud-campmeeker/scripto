@@ -3,7 +3,7 @@
 //   GET  /s/:id                         → redirect to /?s=:id (the app opens the script)
 //   POST /api/scripts                   admin   create a shared script
 //   GET  /api/scripts                   admin   list shared scripts
-//   POST /api/s/:id/login               anyone  password → session cookie
+//   POST /api/s/:id/login               anyone  password (or the admin key) → session cookie
 //   GET  /api/s/:id/session             cookie  is my session still good?
 //   GET  /api/s/:id/ws                  cookie  WebSocket: sync and presence
 //   GET  /api/s/:id/export              cookie  the script as a .scripto file (unless turned off)
@@ -66,8 +66,15 @@ async function api(request, env, url) {
   switch (route) {
     case 'POST login': {
       sameOrigin(request, url);
-      const { password } = await readJson(request);
-      const result = await room.login(password);
+      const body = await readJson(request);
+      // The admin key opens any script without its password (which isn't stored anywhere).
+      if (await isAdmin(request, env.ADMIN_KEY)) {
+        const version = await room.adminSession();
+        if (version == null) throw new HttpError(404, 'This script isn’t shared, or the link is wrong.');
+        const token = await signSession(sessionSecret(env), id, version);
+        return json({ ok: true }, 200, { 'Set-Cookie': sessionCookie(id, token) });
+      }
+      const result = await room.login(body.password);
       if (result.missing) throw new HttpError(404, 'This script isn’t shared, or the link is wrong.');
       if (result.limited) {
         throw new HttpError(429, 'Too many wrong passwords. Try again later.', { 'Retry-After': String(result.retryAfter) });

@@ -11,7 +11,7 @@ import { renderScript, focusComposer } from './views/script.js';
 import { exportFountain, exportPdf, exportUnreal } from './export.js';
 import {
   initOnline, onlineAvailable, openOnline, leaveOnline, shareOnline, isAdmin, isValidId,
-  askAdminKey, forgetAdminKey, othersHere, showSignIn,
+  askAdminKey, forgetAdminKey, othersHere, showSignIn, afterRender, showSharingSettings, showSharedScripts,
 } from './collab/online.js';
 
 const els = {
@@ -100,7 +100,10 @@ function showWebMenu(anchor) {
   const online = onlineAvailable() && isAdmin()
     ? [
         '-',
-        state.online ? null : { label: 'Share Online…', action: () => handleMenu('shareOnline') },
+        state.online
+          ? { label: 'Sharing Settings…', action: () => handleMenu('sharingSettings') }
+          : { label: 'Share Online…', action: () => handleMenu('shareOnline') },
+        { label: 'Shared Scripts…', action: () => handleMenu('sharedScripts') },
         { label: 'Remove Admin Key from This Device', action: () => handleMenu('forgetAdminKey') },
       ]
     : [];
@@ -210,11 +213,16 @@ function renderAll() {
     els.editor.querySelector(state.ui.scrollTo)?.scrollIntoView({ block: 'nearest' });
     state.ui.scrollTo = null;
   }
+  afterRender();
 }
 
 setHooks({
   render: renderAll,
-  sidebar: () => state.project && renderSidebar(els.sidebar),
+  sidebar: () => {
+    if (!state.project) return;
+    renderSidebar(els.sidebar);
+    afterRender();
+  },
   status: renderStatus,
 });
 
@@ -421,6 +429,8 @@ function handleMenu(action) {
       return renderAll();
     case 'shortcuts': return showShortcuts();
     case 'shareOnline': return shareOnline();
+    case 'sharingSettings': return showSharingSettings();
+    case 'sharedScripts': return showSharedScripts();
     case 'forgetAdminKey': return forgetAdminKey();
     default: return undefined;
   }

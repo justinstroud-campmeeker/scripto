@@ -88,6 +88,9 @@ export function createScript(doc, password, adminKey) {
 
 export const signIn = (id, password) => api(`/api/s/${id}/login`, { method: 'POST', body: { password } });
 
+/** The admin signs in to any script with the admin key, no password needed. */
+export const adminSignIn = (id, adminKey) => api(`/api/s/${id}/login`, { method: 'POST', body: {}, adminKey });
+
 /** true: signed in. false: the password is needed. Throws when the server can't be reached. */
 export async function hasSession(id) {
   return Boolean((await api(`/api/s/${id}/session`)).ok);

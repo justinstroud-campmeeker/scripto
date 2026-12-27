@@ -29,6 +29,7 @@ const SHELL = [
   'js/views/unreal.js',
   'js/collab/binding.js',
   'js/collab/online.js',
+  'js/collab/presence.js',
   'js/collab/session.js',
   'vendor/yjs.mjs',
 ];

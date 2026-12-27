@@ -242,6 +242,20 @@ describe('signing in', () => {
     expect(await ok(id, cookie.slice(0, -2) + 'xx')).toBe(false);
   });
 
+  it('the admin key signs in without the password, even after it changes', async () => {
+    const id = await share();
+    const res = await post(`/api/s/${id}/login`, {}, ADMIN);
+    expect(res.status).toBe(200);
+    const cookie = cookieFrom(res);
+    expect((await (await api(`/api/s/${id}/session`, { headers: { Cookie: cookie } })).json()).ok).toBe(true);
+    await post(`/api/s/${id}/password`, { password: 'a-brand-new-password' }, ADMIN);
+    expect((await (await api(`/api/s/${id}/session`, { headers: { Cookie: cookie } })).json()).ok).toBe(false);
+    const again = await post(`/api/s/${id}/login`, {}, ADMIN);
+    expect((await (await api(`/api/s/${id}/session`, { headers: { Cookie: cookieFrom(again) } })).json()).ok).toBe(true);
+    expect((await post(`/api/s/${id}/login`, {}, { Authorization: 'Bearer wrong-key-wrong-key-wrong' })).status).toBe(401);
+    expect((await post('/api/s/AAAAAAAAAAAAAAAAAAAAAA/login', {}, ADMIN)).status).toBe(404);
+  });
+
   it('refuses cross-site sign-ins', async () => {
     const id = await share();
     const res = await post(`/api/s/${id}/login`, { password: PASSWORD }, { Origin: 'https://evil.example' });

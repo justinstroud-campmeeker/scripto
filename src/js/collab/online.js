@@ -14,7 +14,10 @@ import { h, isTextField, showModal, toast, dismissToast } from '../dom.js';
 import { state, setShared, render, refreshStatus, serialize, flushSync } from '../store.js';
 import * as Y from '../../vendor/yjs.mjs';
 import { seedDoc } from './binding.js';
-import { Session, ApiError, serverAvailable, createScript, signIn, hasSession, serverNow, forgetLocalCopy } from './session.js';
+import {
+  Session, ApiError, serverAvailable, createScript, signIn, adminSignIn, hasSession, serverNow, forgetLocalCopy, api,
+} from './session.js';
+import { startPresence, stopPresence, schedule as schedulePresence, updateLocal, whoWasIn } from './presence.js';
 
 // Kept in localStorage. platform-web.js reads ONLINE_KEY for the Open Project list.
 const ONLINE_KEY = 'scripto.online';
@@ -55,6 +58,13 @@ export const onlineAvailable = () => available;
 export const isAdmin = () => Boolean(localStorage.getItem(ADMIN_KEY));
 export const isValidId = (id) => ID_PATTERN.test(id || '');
 export const othersHere = () => (session ? session.others() : []);
+
+/** After every render: redraw who's where, and say where this person is now. */
+export function afterRender() {
+  if (!session) return;
+  updateLocal();
+  schedulePresence();
+}
 
 function readIndex() {
   try {
@@ -115,7 +125,7 @@ export async function openOnline(id) {
       alert(err instanceof ApiError ? err.message : 'Connect to the internet to open this script the first time.');
       return false;
     }
-    if (!signedIn && !(await askPassword(id))) {
+    if (!signedIn && !(await adminInto(id)) && !(await askPassword(id))) {
       s.destroy();
       return false;
     }
@@ -139,6 +149,7 @@ export async function openOnline(id) {
 
   leaveOnline();
   session = s;
+  startPresence(s.awareness);
   state.online = { id, title: project.series?.title || '' };
   state.status = s.status;
   setShared(handler);
@@ -154,6 +165,7 @@ export function leaveOnline() {
   if (!session) return;
   flush();
   setShared(null);
+  stopPresence();
   session.destroy();
   session = null;
   state.online = null;
@@ -277,7 +289,8 @@ function onRemote(tr) {
       conflicts.set(key, theirs);
       bases.set(key, theirs);
       if (first) {
-        toast('Someone else changed this line. Enter keeps yours.', {
+        const who = whoWasIn(key);
+        toast(`${who || 'Someone else'} changed this line. Enter keeps yours.`, {
           label: 'Use theirs (Esc)',
           run: () => takeTheirs(key),
         });
@@ -365,9 +378,22 @@ function askPassword(id, { again = false } = {}) {
   });
 }
 
+/** On a device with the admin key, sign in without the password. */
+async function adminInto(id) {
+  const key = localStorage.getItem(ADMIN_KEY);
+  if (!key) return false;
+  try {
+    await adminSignIn(id, key);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function signInAgain() {
   if (!state.online) return;
-  if (await askPassword(state.online.id, { again: true })) {
+  const id = state.online.id;
+  if ((await adminInto(id)) || (await askPassword(id, { again: true }))) {
     session?.awareness.setLocalStateField('user', { name: localStorage.getItem(NAME_KEY) || '' });
     session?.reconnectNow();
   }
@@ -378,15 +404,18 @@ export const showSignIn = () => signInAgain();
 
 /** The admin stopped sharing: keep what this browser has as an ordinary local project. */
 async function stoppedSharing() {
-  if (!state.online) return;
+  if (!state.online || stopping) return;
+  stopping = true;
   const { id, title } = state.online;
   const data = serialize();
   leaveOnline();
   forget(id);
   await forgetLocalCopy(id).catch(() => {});
   await app.keepLocalCopy(title, data);
+  stopping = false;
   toast('This script is no longer shared. Your copy is kept in this browser.');
 }
+let stopping = false;
 
 // ------------------------------------------------------------ sharing --
 
@@ -510,19 +539,202 @@ function copyButton(label, text) {
 }
 
 /** After sharing: the link and password, to send to collaborators. */
-function showLink(url, password) {
+function showLink(url, password, { changed = false } = {}) {
   showModal(
-    'Shared',
+    changed ? 'Password changed' : 'Shared',
     h(
       'div',
       { class: 'online-form' },
-      h('p', { class: 'muted' }, 'Send the link and the password separately, for example the link by email and the password by text.'),
+      h('p', { class: 'muted' }, changed
+        ? 'Everyone has been signed out. Send them the new password; the link is the same.'
+        : 'Send the link and the password separately, for example the link by email and the password by text.'),
       h('div', { class: 'form-label' }, 'Link', h('div', { class: 'share-row' }, h('code', { class: 'share-value' }, url), copyButton('Copy', url),
         typeof navigator.share === 'function'
           ? h('button', { class: 'btn', type: 'button', onclick: () => navigator.share({ url, title: state.project.series.title }).catch(() => {}) }, 'Share…')
           : null)),
       h('div', { class: 'form-label' }, 'Password', h('div', { class: 'share-row' }, h('code', { class: 'share-value' }, password), copyButton('Copy', password))),
       h('p', { class: 'muted small' }, 'Keep a copy of the password: Scripto stores only a scrambled form of it and can’t show it again.'),
+    ),
+  );
+}
+
+// -------------------------------------------------------- admin tools --
+
+const formatWhen = (ms) =>
+  ms ? new Date(ms).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
+
+const adminApi = (path, opts = {}) => api(path, { ...opts, adminKey: localStorage.getItem(ADMIN_KEY) });
+
+const shareUrl = (id) => `${location.origin}/s/${id}`;
+
+function section(title, ...children) {
+  return h('div', { class: 'settings-section' }, h('h3', null, title), ...children);
+}
+
+/** Admin, on an open shared script: link, password, snapshots, stop sharing. */
+export async function showSharingSettings() {
+  if (!state.online || !isAdmin()) return;
+  const { id } = state.online;
+  const url = shareUrl(id);
+  const body = h('div', { class: 'online-form' }, h('p', { class: 'muted' }, 'Loading…'));
+  const close = showModal('Sharing settings', body);
+
+  let status = null;
+  let snapshots = [];
+  try {
+    [status, { snapshots }] = await Promise.all([adminApi(`/api/s/${id}/status`), adminApi(`/api/s/${id}/snapshots`)]);
+  } catch (err) {
+    body.replaceChildren(h('div', { class: 'form-error' }, err instanceof ApiError ? err.message : 'The server can’t be reached right now.'));
+    return;
+  }
+
+  // Password
+  const password = h('input', { class: 'text-input mono', type: 'text', spellcheck: 'false', placeholder: 'At least 10 characters' });
+  const pwMessage = h('div', { class: 'form-error', role: 'alert' });
+  const pwButton = h('button', { class: 'btn', type: 'submit' }, 'Change password');
+  const pwForm = h(
+    'form',
+    {
+      class: 'settings-row',
+      onsubmit: async (e) => {
+        e.preventDefault();
+        if (!confirm('Change the password?\n\nEveryone is signed out straight away and needs the new password to keep working together. Their edits so far are kept.')) return;
+        pwButton.disabled = true;
+        pwMessage.textContent = '';
+        try {
+          await adminApi(`/api/s/${id}/password`, { method: 'POST', body: { password: password.value } });
+          close();
+          showLink(url, password.value, { changed: true });
+        } catch (err) {
+          pwMessage.textContent = err instanceof ApiError ? err.message : 'The server can’t be reached right now.';
+        } finally {
+          pwButton.disabled = false;
+        }
+      },
+    },
+    password,
+    h('button', { class: 'btn ghost', type: 'button', onclick: () => (password.value = generatePassword()) }, 'Generate'),
+    pwButton,
+  );
+
+  // Snapshots
+  const snapshotList = snapshots.length
+    ? h(
+        'div',
+        { class: 'snapshot-list' },
+        snapshots.map((snap, i) =>
+          h(
+            'div',
+            { class: 'snapshot-row' },
+            h('span', null, formatWhen(snap.at), i === snapshots.length - 1 ? h('span', { class: 'muted' }, ' · when it was shared') : null),
+            h(
+              'button',
+              {
+                class: 'btn ghost',
+                type: 'button',
+                onclick: async (e) => {
+                  if (!confirm(`Bring back the script as it was on ${formatWhen(snap.at)}?\n\nIt changes for everyone at once. The current version is kept as a snapshot first, so this can be undone by restoring that.`)) return;
+                  e.target.disabled = true;
+                  try {
+                    await adminApi(`/api/s/${id}/restore`, { method: 'POST', body: { snapshot: snap.id } });
+                    close();
+                    toast(`Restored the version from ${formatWhen(snap.at)}.`);
+                  } catch (err) {
+                    e.target.disabled = false;
+                    alert(err instanceof ApiError ? err.message : 'The server can’t be reached right now.');
+                  }
+                },
+              },
+              'Restore',
+            ),
+          ),
+        ),
+      )
+    : h('p', { class: 'muted' }, 'No snapshots yet.');
+
+  const people = status.people?.length ? status.people.join(', ') : 'Nobody';
+  body.replaceChildren(
+    section('Link', h('div', { class: 'share-row' }, h('code', { class: 'share-value' }, url), copyButton('Copy', url))),
+    h('p', { class: 'muted small' }, `Connected now: ${people}. Shared ${formatWhen(status.created)}, last changed ${formatWhen(status.updated)}.`),
+    section('Password', h('p', { class: 'muted small' }, 'The current password can’t be shown: Scripto only keeps a scrambled form of it. Set a new one to send again.'), pwForm, pwMessage),
+    section('Daily snapshots', h('p', { class: 'muted small' }, 'One a day while the script changes, kept for 30 days.'), snapshotList),
+    section(
+      'Stop sharing',
+      h('p', { class: 'muted small' }, 'Deletes the script from the server and disconnects everyone. Each browser keeps what it has as an ordinary local project.'),
+      h(
+        'div',
+        { class: 'form-actions' },
+        h(
+          'button',
+          {
+            class: 'btn danger',
+            type: 'button',
+            onclick: async (e) => {
+              if (!confirm('Stop sharing this script?\n\nThe shared copy is deleted from the server and the link stops working. Everyone keeps what their browser has, as a local project. This can’t be undone.')) return;
+              e.target.disabled = true;
+              try {
+                await adminApi(`/api/s/${id}`, { method: 'DELETE' });
+                close();
+                await stoppedSharing(); // the server's disconnect may arrive first; this is safe either way
+              } catch (err) {
+                e.target.disabled = false;
+                alert(err instanceof ApiError ? err.message : 'The server can’t be reached right now.');
+              }
+            },
+          },
+          'Stop sharing',
+        ),
+      ),
+    ),
+  );
+}
+
+/** Admin: every shared script on the server, with who's connected. */
+export async function showSharedScripts() {
+  if (!isAdmin()) return;
+  const body = h('div', { class: 'online-form' }, h('p', { class: 'muted' }, 'Loading…'));
+  const close = showModal('Shared scripts', body);
+  let scripts;
+  try {
+    ({ scripts } = await adminApi('/api/scripts'));
+  } catch (err) {
+    body.replaceChildren(h('div', { class: 'form-error' }, err instanceof ApiError ? err.message : 'The server can’t be reached right now.'));
+    return;
+  }
+  if (!scripts.length) {
+    body.replaceChildren(h('p', { class: 'muted' }, 'Nothing is shared yet. Open a project and choose Share Online… in the menu.'));
+    return;
+  }
+  body.replaceChildren(
+    h(
+      'div',
+      { class: 'project-list' },
+      scripts.map((sc) =>
+        h(
+          'div',
+          { class: `project-row${sc.id === state.online?.id ? ' current' : ''}` },
+          h(
+            'button',
+            {
+              class: 'project-open',
+              type: 'button',
+              onclick: async () => {
+                close();
+                if (sc.id !== state.online?.id) await openOnline(sc.id);
+              },
+            },
+            h('span', { class: 'project-name' }, sc.title || 'Untitled Series'),
+            h(
+              'span',
+              { class: 'project-when' },
+              sc.id === state.online?.id ? 'open now · ' : '',
+              sc.people?.length ? `${sc.people.join(', ')} here · ` : '',
+              `changed ${formatWhen(sc.updated)}`,
+            ),
+          ),
+          copyButton('Copy link', sc.url),
+        ),
+      ),
     ),
   );
 }

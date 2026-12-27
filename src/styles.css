@@ -813,6 +813,33 @@ button.status-save { border: 0; background: none; color: inherit; font: inherit;
 .status-save.signin, .status-save.stopped { color: var(--danger); }
 .status-save.signin .status-dot, .status-save.stopped .status-dot { background: var(--danger); }
 
+/* Who's where: outlines, name tags and sidebar dots for the other people in a shared script. */
+.peer-here { box-shadow: 0 0 0 2px var(--peer); border-radius: 4px; }
+.presence-layer { position: fixed; inset: 0; pointer-events: none; z-index: 40; }
+.peer-tag {
+  position: absolute;
+  padding: 1px 6px;
+  border-radius: 4px 4px 4px 0;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 15px;
+  color: #1b1408;
+  white-space: nowrap;
+}
+.peer-dots { display: inline-flex; gap: 3px; margin-left: 6px; flex: none; }
+.peer-dot { width: 8px; height: 8px; border-radius: 50%; box-shadow: 0 0 0 1px var(--bg-side); }
+
+.settings-section { display: flex; flex-direction: column; gap: 8px; padding-top: 12px; border-top: 1px solid var(--border); }
+.settings-section h3 { margin: 0; font-size: 13px; color: var(--text-strong); }
+.settings-section p { margin: 0; }
+.settings-row { display: flex; gap: 8px; align-items: center; }
+.settings-row .text-input { flex: 1; min-width: 0; }
+.snapshot-list { display: flex; flex-direction: column; max-height: 180px; overflow-y: auto; }
+.snapshot-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 0; border-top: 1px solid var(--border); }
+.snapshot-row:first-child { border-top: 0; }
+.btn.danger { border-color: var(--danger); color: var(--danger); background: none; }
+.btn.danger:hover { background: rgba(241, 112, 122, 0.12); }
+
 /* --------------------------------------------------- narrow windows -- */
 /* An iPad in portrait is about 820px wide. */
 
