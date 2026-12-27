@@ -8,7 +8,7 @@
     "start": "electron .",
     "web": "node scripts/serve-web.mjs",
     "test": "node --no-warnings --test test/*.test.mjs",
-    "icons": "node scripts/make-icons.mjs",
+    "icons": "python3 scripts/make-icons.py",
     "dist:mac": "electron-builder --mac --arm64",
     "dist:win": "electron-builder --win --x64",
     "vendor": "node scripts/vendor.mjs",
@@ -35,7 +35,8 @@
       "package.json"
     ],
     "directories": {
-      "output": "dist"
+      "output": "dist",
+      "buildResources": "build"
     },
     "mac": {
       "category": "public.app-category.productivity",

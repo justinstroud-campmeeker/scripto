@@ -267,6 +267,7 @@ function buildMenu() {
 function createWindow() {
   const { bounds } = readSettings();
   win = new BrowserWindow({
+    icon: path.join(__dirname, 'src', 'icons', 'icon-512.png'), // Windows taskbar and Linux; macOS uses the bundle's icon
     width: bounds?.width ?? 1280,
     height: bounds?.height ?? 820,
     x: bounds?.x,

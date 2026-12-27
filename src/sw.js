@@ -15,6 +15,8 @@ const SHELL = [
   'icons/icon-180.png',
   'icons/icon-192.png',
   'icons/icon-512.png',
+  'icons/icon-32.png',
+  'icons/icon-512-maskable.png',
   'js/app.js',
   'js/dom.js',
   'js/export.js',
