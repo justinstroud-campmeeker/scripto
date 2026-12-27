@@ -32,10 +32,11 @@ Three of these break once two people edit the same script:
    last save wins.
 2. **Undo would undo other people's work.** Restoring a snapshot also throws away everything a
    collaborator did since it was taken.
-3. **The caret jumps.** If a collaborator types earlier in the line you're editing, putting the
-   caret back at the same offset puts it in the wrong place. Re-rendering mid-typing also drops
-   the textarea's own undo history, and interrupts input that is still being composed (for example
-   accented characters or Asian languages).
+3. **Remote changes would land in the middle of typing.** Each keystroke goes into
+   `state.project` through `edit()`, and a re-render rebuilds the field being typed in. A remote
+   change arriving mid-sentence would overwrite the sentence, and the rebuild would drop the
+   textarea's own undo history and interrupt input that is still being composed (accented
+   characters, or Asian languages).
 
 ---
 
@@ -53,22 +54,27 @@ Three of these break once two people edit the same script:
 
 Main decisions:
 
-1. **Yjs** for sync. Yjs is a widely used CRDT library: it merges concurrent edits without a
-   central authority, so two people can type in the same line at once. Offline edits merge when
+1. **Collaboration works a line at a time.** What you type stays on your screen until you
+   commit it: press Enter, or leave the field. Then it replaces the line for everyone, and the
+   latest commit wins. Nobody sees anyone else's half-typed words, and no edit needs approval.
+   It's first come, first served.
+2. **Yjs** for sync. Yjs is a widely used CRDT library: it merges concurrent changes without a
+   central authority. Here it merges which lines exist, their order and their committed text,
+   and commits made offline merge when
    the person reconnects.
-2. **The views don't change.** `state.project` stays plain JS objects. A new layer under
+3. **The views don't change.** `state.project` stays plain JS objects. A new layer under
    `commit()`/`edit()` turns each change into Yjs operations, and turns remote operations back
    into changes to `state.project`.
-3. **One Durable Object per shared script.** It holds the script's Yjs state, its password hash
+4. **One Durable Object per shared script.** It holds the script's Yjs state, its password hash
    and its connected users, and relays edits between them.
-4. **The link plus a password, handed out by the admin.** The link carries a long random ID,
+5. **The link plus a password, handed out by the admin.** The link carries a long random ID,
    and the password unlocks it. There is one **admin**, you, identified by the **admin key**.
    Only the admin can create shared scripts, see or change their passwords, get their links,
    and stop sharing. Everyone else is a collaborator: they can edit and comment on a script they
    were given, and nothing more (§4).
-5. **One origin.** The Worker serves the web app as well as the API, so cookies and WebSockets
+6. **One origin.** The Worker serves the web app as well as the API, so cookies and WebSockets
    are same-origin. GitHub Pages can keep serving the solo version, or be retired.
-6. **The web app only, for now.** Solo projects keep working exactly as today. The desktop app
+7. **The web app only, for now.** Solo projects keep working exactly as today. The desktop app
    can join shared scripts later (§9).
 
 ---
@@ -83,17 +89,32 @@ fractional position string `pos`, and order comes from sorting by `pos`.
 ```
 Y.Doc
 ├─ meta        Y.Map    { app, version, schema: 1 }
-├─ series      Y.Map    { title: Y.Text, logline: Y.Text, background: Y.Text, notes: Y.Text,
-│                         timeline: Y.Map<id, Y.Map{ pos, when, title: Y.Text, text: Y.Text }> }
-├─ characters  Y.Map<id, Y.Map{ pos, name: Y.Text, actor, description: Y.Text,
+├─ series      Y.Map    { title: T, logline: T, background: T, notes: T,
+│                         timeline: Y.Map<id, Y.Map{ pos, when: T, title: T, text: T }> }
+├─ characters  Y.Map<id, Y.Map{ pos, name: T, actor: T, description: T,
 │                               traits: Y.Array<string>, color }>
-├─ locations   Y.Map<id, Y.Map{ pos, name: Y.Text, description: Y.Text,
-│                               assets: Y.Map<id, Y.Map{ pos, name, note: Y.Text }> }>
-├─ episodes    Y.Map<id, Y.Map{ pos, title: Y.Text, synopsis: Y.Text,
-│                               scenes: Y.Map<id, Y.Map{ pos, heading: Y.Text, locationId,
-│                                 lines: Y.Map<id, Y.Map{ pos, type, characterId, text: Y.Text }> }> }>
+├─ locations   Y.Map<id, Y.Map{ pos, name: T, description: T,
+│                               assets: Y.Map<id, Y.Map{ pos, name: T, note: T }> }>
+├─ episodes    Y.Map<id, Y.Map{ pos, title: T, synopsis: T,
+│                               scenes: Y.Map<id, Y.Map{ pos, heading: T, locationId,
+│                                 lines: Y.Map<id, Y.Map{ pos, type, characterId, text: T }> }> }>
 └─ unreal      Y.Map    the Unreal mapping block, field by field
+
+T = a text register: Y.Map<clientId, { v: text, at: commit time }>
 ```
+
+**Text registers.** Each text field holds the latest commit from each copy that has committed to
+it, and its value is the one with the latest time. Yjs alone would settle two conflicting commits
+made at the same time (or while one person was offline) by client id, which is arbitrary. The
+register makes "the last Enter wins" true even then. Two rules keep it sensible:
+
+- A commit is timed after every commit it has already seen for that field. Someone whose clock
+  is behind still wins when they commit after seeing someone else's text.
+- Committing deletes the entries it beats, so a register normally holds one entry.
+
+Commit times come from the device clock plus an offset the server sends on connect (step 2), so
+a badly set clock can't make one person win every unseen conflict. An offline device uses the
+last offset it had.
 
 Why a map keyed by id, not an array:
 
@@ -110,7 +131,7 @@ breaks the tie, so both lines survive in a consistent order.
 
 | Edit | Result when two people do it at once |
 | --- | --- |
-| Typing in the same text field (`Y.Text`) | Both keep their characters, merged in place |
+| Committing the same text field (Enter, or leaving the field) | The later commit wins, by commit time, even if one of them was made offline |
 | Adding lines, scenes, characters | Both are kept |
 | Moving items | Each item ends where its last move put it; nothing is lost |
 | Changing a single value (speaker, location, colour) | The last write wins |
@@ -121,10 +142,10 @@ breaks the tie, so both lines survive in a consistent order.
 - **Local → shared.** After `commit()` or `edit()` runs, the binding compares `state.project`
   with the document by id, inside one Yjs transaction tagged as local:
   - It adds, removes and repositions items, and sets changed values.
-  - For text, it finds the changed span (common prefix and suffix) and applies only that insert
-    or delete to the `Y.Text`. That keeps typing merge-friendly instead of replacing the field.
-  - `edit()` already tells the binding which field changed. `commit()` compares only the episode
-    on screen, plus the top-level collections, which keeps each comparison small.
+  - For a text field that changed, it writes a commit to that field's register.
+  - It runs on **commits** only: `commit()`, Enter, and leaving a field. In a shared script,
+    `edit()` no longer writes each keystroke into `state.project`. The typing stays in the
+    textarea until it's committed.
 - **Shared → local.** `observeDeep` on the document patches the same objects in `state.project`
   in place, runs `normalize()` on the affected part, and re-renders. Patching in place matters,
   because the views hold references to those objects.
@@ -137,14 +158,21 @@ In a shared script, undo uses Yjs's `Y.UndoManager`, scoped to **local** changes
 reverses only your own edits, even after your collaborator has made changes. Solo projects keep
 today's snapshot undo.
 
-### The caret during remote edits
+### Drafts and commits
 
-When a remote change touches the field you're editing, the field is **patched in place** rather
-than re-rendered. A field being composed (`compositionstart` without `compositionend`) waits until
-composition ends. Before the patch, the caret is captured as a Yjs relative position: a position
-attached to the text around it rather than a character count. After the patch, it's restored
-from that, so it stays next to the same characters. The full re-render still runs for structural
-changes, such as new lines and reordering, but skips the focused field.
+- **Typing is a draft.** While you're in a field, what you type exists only in that field on your
+  screen. Others see the line as it was last committed, and presence shows that you're editing
+  it (step 4).
+- **Committing** happens on Enter in a line (as now, Enter in an existing line moves on to the
+  next one), on leaving any field, and on closing or hiding the tab. Committing writes the field
+  to the shared document, so it replaces the line for everyone.
+- **When someone else commits the line you're drafting,** your field isn't touched: you keep
+  your draft. The field gets a small note, "Gus changed this line", with **Show theirs**. Escape
+  drops your draft and takes their version. Enter commits yours, and as the later commit it
+  replaces theirs.
+- **Re-rendering** skips the focused field. Remote changes elsewhere (new lines, reordering,
+  other lines' text) still re-render as usual, so there's no caret to rescue and no interrupted
+  composition.
 
 ---
 
@@ -211,7 +239,7 @@ Only the admin can list scripts. Everyone else can reach a script only with its 
 
   | | Admin | Collaborator |
   | --- | --- | --- |
-  | Edit the script, comment, suggest | ✓ | ✓ |
+  | Edit the script, comment | ✓ | ✓ |
   | Download a copy, export PDF, Fountain, Unreal | ✓ | ✓, unless the admin turns it off for that script |
   | Create a shared script | ✓ | |
   | See the link or password in the app, or change the password | ✓ | |
@@ -261,33 +289,30 @@ isn't checked by the server. After that, the script is in the guest's project li
 - **Export, PDF, Fountain and Unreal** work as now, from `state.project`.
 - **Download a copy** saves the current state as a normal `.scripto` file at any time.
 
-### Comments and suggestions
+### Comments
 
 A **Comments** panel on the right of the script, opened with a button in the episode header (or
-Ctrl+Alt+M). Everyone in the script sees comments appear, change and resolve as they happen.
+Ctrl+Alt+M), for suggestions and discussion. Everyone in the script sees comments appear, change
+and resolve as they happen. Comments are only talk: edits never wait for approval, and anyone
+who wants a change makes it.
 
-- **Comment on a line:** select some text in a line, or put the caret in it, and choose
-  **Comment**. The comment is attached to that line, and to the selected words if any. The
-  words get a soft highlight, and the line gets a comment badge in the margin.
-- **Suggest a change:** like a comment, but with the replacement text written out ("~~for
-  forty-seven minutes~~ for an hour"). Anyone can **Accept**, which applies it as an ordinary
-  edit (so Undo can take it back), or **Dismiss** it.
+- **Comment on a line:** put the caret in a line, or select some words in it, and choose
+  **Comment**. The comment is attached to the line and quotes the selected words, if any. The
+  line gets a comment badge in the margin, and the quoted words are highlighted while they're
+  still in the line.
 - **Threads:** replies under each comment, then **Resolve**, which hides the thread from the open
   list. Resolved threads can be shown and reopened.
 - **The panel** lists the threads in the current episode in script order, with the author's
-  name and colour and how long ago. Clicking one jumps to its line. Filters: open, resolved,
-  suggestions only.
-- **Who can do what:** everyone can comment, reply, resolve and accept. Collaborators can edit
-  or delete only their own comments. The admin can delete any.
+  name and colour and how long ago. Clicking one jumps to its line. Filter: open or resolved.
+- **Who can do what:** everyone can comment, reply and resolve. Collaborators can edit or
+  delete only their own comments. The admin can delete any.
 
 How it's stored:
 
 - A separate top-level `doc.getMap('comments')`, next to the project, not inside it. Comments
   are never part of `state.project`, so they stay out of `.scripto` downloads and every export.
-- Each thread is a `Y.Map`: `lineId`, an optional anchor (start and end as Yjs relative
-  positions in that line's `Y.Text`, so the highlight follows the words as people edit), author
-  name and colour, created time, `resolved`, an optional suggestion (`replace` text), and
-  `replies`, a list of `{ id, author, text, at }`.
+- Each thread is a `Y.Map`: `lineId`, the quoted words (`quote`, optional), author name and
+  colour, created time, `resolved`, and `replies`, a list of `{ id, author, text, at }`.
 - The author is the display name from the join screen, so it's a label, not proof of identity,
   as with presence.
 - **A comment on a deleted line** isn't lost. It moves to an "On deleted lines" group at the end
@@ -315,7 +340,7 @@ from a third party at runtime.
 | `src/js/collab/binding.js` (new) | `state.project` ⇄ `Y.Doc`, fractional positions, text diffs. Pure, tested in Node |
 | `src/js/collab/session.js` (new) | WebSocket provider, IndexedDB, presence, connection status |
 | `src/js/collab/ui.js` (new) | Share, join, password and sharing-settings dialogs; presence outlines |
-| `src/js/collab/comments.js` (new) | The comments map: threads, anchors, suggestions. Pure, tested in Node |
+| `src/js/collab/comments.js` (new) | The comments map: threads, replies, resolve. Pure, tested in Node |
 | `src/js/views/comments.js` (new) | The Comments panel and line badges |
 | `src/js/store.js` | `commit()`/`edit()` notify the binding. In a shared script, undo/redo go to `Y.UndoManager` and autosave is skipped |
 | `src/js/app.js` | `renderAll` skips the focused field for remote changes. Opens `/s/:id` links |
@@ -329,18 +354,19 @@ from a third party at runtime.
 ## 7. Build order (one PR each)
 
 1. **Binding, no server.** `binding.js` and the vendored Yjs bundle, with Node tests. The tests
-   run two documents through concurrent typing in one line, adding, moving, deleting while the
-   other edits, and offline edits merging later. This is the riskiest part, and it can be proven
+   run two documents through commits to the same line (the later one wins, even offline and with
+   a wrong clock), adding, moving, deleting while the other edits, and offline edits merging
+   later. This is the riskiest part, and it can be proven
    without any infrastructure.
 2. **Server.** Worker, ScriptRoom, admin key, password login, cookie, sync over WebSocket,
    compaction, daily snapshots, rate limit. Tested locally with `wrangler dev` and the Workers
    test pool. This PR also measures the PBKDF2 cost.
-3. **Client, live.** Share and join flows, live sync, per-person undo, caret handling, offline
-   copies in IndexedDB.
+3. **Client, live.** Share and join flows, live sync, drafts and commits ("Gus changed this
+   line"), per-person undo, offline copies in IndexedDB.
 4. **Presence and admin tools.** Names and colours, outlines, status bar, change password,
    restore a snapshot, stop sharing, the admin's list of shared scripts.
-5. **Comments and suggestions.** The panel, line badges, threads, resolve, suggestions with
-   Accept, and the comments map in the document.
+5. **Comments.** The panel, line badges, threads, resolve, and the comments map in the
+   document.
 6. **Deploy.** Serve the app from the Worker, set up the Cloudflare deploy workflow and secrets,
    and decide what happens to GitHub Pages.
 
@@ -352,7 +378,7 @@ can move earlier if you'd rather use it for real sooner.
 ## 8. Testing
 
 - **Binding (step 1):** in Node, two or three documents exchange updates in different orders,
-  with network partitions simulated. Every test checks that all copies end with the same project
+  with network partitions and a wrong clock simulated. Every test checks that all copies end with the same project
   JSON, and that no line is lost or duplicated.
 - **Server (step 2):** Workers runtime tests for every route, including:
   - a wrong password, the rate limit, an expired or old-version cookie, and a missing or wrong
@@ -360,8 +386,8 @@ can move earlier if you'd rather use it for real sooner.
   - a WebSocket refused without a cookie;
   - compaction and restore.
 - **End to end (step 3 on):** Playwright with two browser contexts against `wrangler dev`. It
-  checks concurrent typing in one line, the caret staying put during a remote edit, offline edits
-  merging, and undo touching only your own edits.
+  checks that typing stays private until Enter, that the later commit to a line wins, the "changed
+  this line" note while drafting, offline edits merging, and undo touching only your own edits.
 
 ---
 

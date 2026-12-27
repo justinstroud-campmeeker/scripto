@@ -55,10 +55,14 @@ function sample() {
 
 // ------------------------------------------------------------- harness --
 
+// One clock for every copy, ticking on each read, so commit order is the order of the calls.
+let clock = 1_000_000;
+const now = () => ++clock;
+
 /** A copy of the shared project: its document, its live project object and its binding. */
-function makePeer(doc, onRemote) {
+function makePeer(doc, clockFn = now) {
   const project = {};
-  const binding = new ProjectBinding(doc, project, { onRemote });
+  const binding = new ProjectBinding(doc, project, { now: clockFn });
   // Every update this copy made, and how far each other copy has received them.
   const log = [];
   const sent = new Map();
@@ -71,7 +75,7 @@ function makePeer(doc, onRemote) {
 /** The owner shares a project; `count - 1` others join. */
 function share(count = 2, project = sample()) {
   const ownerDoc = new Y.Doc();
-  seedDoc(ownerDoc, project);
+  seedDoc(ownerDoc, project, { now });
   const peers = [makePeer(ownerDoc)];
   for (let i = 1; i < count; i++) {
     const doc = new Y.Doc();
@@ -131,36 +135,74 @@ test('someone joining gets the whole project', () => {
   assert.deepEqual(guest.project, sample());
 });
 
-test('two people typing in the same line at the same time both keep their words', () => {
+test('two people commit the same line: the later commit wins everywhere', () => {
   const peers = share();
   const [a, b] = peers;
   change(a, () => (lineOf(a, 'l4').text = "Honestly, it's a fire hazard."));
-  change(b, () => (lineOf(b, 'l4').text = "It's a fire hazard, Gus."));
-  deliverAll(peers);
+  change(b, () => (lineOf(b, 'l4').text = "It's a fire hazard, Gus.")); // later
+  deliverAll(peers, { reverse: true });
   const project = assertConverged(peers);
-  assert.equal(project.episodes[0].scenes[0].lines[3].text, "Honestly, it's a fire hazard, Gus.");
+  assert.equal(project.episodes[0].scenes[0].lines[3].text, "It's a fire hazard, Gus.");
 });
 
-test('typing at exactly the same spot keeps both, in the same order everywhere', () => {
-  const peers = share();
-  const [a, b] = peers;
-  change(a, () => (lineOf(a, 'l5').text += ' A'));
-  change(b, () => (lineOf(b, 'l5').text += ' B'));
-  deliverAll(peers);
-  const text = assertConverged(peers).episodes[0].scenes[0].lines[4].text;
-  assert.match(text, /^The microwave dings\. Nobody moves\.( A B| B A)$/);
+test('the later commit wins whichever copy hears about it first', () => {
+  for (const order of [[0, 1], [1, 0]]) {
+    const peers = share();
+    const [a, b] = peers;
+    change(b, () => (lineOf(b, 'l1').text = 'B, earlier.'));
+    change(a, () => (lineOf(a, 'l1').text = 'A, later.'));
+    deliverAll(order.map((i) => peers[i]));
+    assert.equal(assertConverged(peers).episodes[0].scenes[0].lines[0].text, 'A, later.');
+  }
 });
 
-test('emoji and other characters outside the BMP survive concurrent edits', () => {
+test('a commit made offline loses to a later one, and beats an earlier one', () => {
+  const peers = share(3);
+  const [a, b, c] = peers;
+  change(b, () => (lineOf(b, 'l2').text = 'Offline, early.')); // b is offline
+  change(a, () => (lineOf(a, 'l2').text = 'Online, later.'));
+  change(c, () => (lineOf(c, 'l3').text = 'Online, early.'));
+  deliverAll([a, c]);
+  change(b, () => (lineOf(b, 'l3').text = 'Offline, later.'));
+  deliverAll(peers); // b reconnects
+  const lines = assertConverged(peers).episodes[0].scenes[0].lines;
+  assert.equal(lines[1].text, 'Online, later.');
+  assert.equal(lines[2].text, 'Offline, later.');
+});
+
+test("a commit made after seeing someone else's wins, even with a clock that's behind", () => {
+  const peers = share();
+  const [a] = peers;
+  const behind = makePeer(new Y.Doc(), () => 0); // a clock stuck at 1970
+  Y.applyUpdate(behind.doc, Y.encodeStateAsUpdate(a.doc), NET);
+  const all = [a, behind];
+  change(a, () => (lineOf(a, 'l5').text = 'From A.'));
+  deliverAll(all);
+  change(behind, () => (lineOf(behind, 'l5').text = 'From the copy with the wrong clock.'));
+  deliverAll(all);
+  assert.equal(assertConverged(all).episodes[0].scenes[0].lines[4].text, 'From the copy with the wrong clock.');
+});
+
+test('a text field holds one commit once everyone is in step', () => {
   const peers = share();
   const [a, b] = peers;
-  change(a, () => (lineOf(a, 'l1').text = 'DANA stares at the microwave. 🌯'));
+  const register = (p) => p.doc.getMap('episodes').get('ep1').get('scenes').get('s1').get('lines').get('l1').get('text');
+  change(a, () => (lineOf(a, 'l1').text = 'One.'));
+  change(b, () => (lineOf(b, 'l1').text = 'Two.'));
   deliverAll(peers);
-  change(a, () => (lineOf(a, 'l1').text = 'DANA stares at the microwave. 🌯🔥'));
-  change(b, () => (lineOf(b, 'l1').text = 'DANA stares at the microwave. 🔥🌯'));
+  change(a, () => (lineOf(a, 'l1').text = 'Three.'));
   deliverAll(peers);
-  const text = assertConverged(peers).episodes[0].scenes[0].lines[0].text;
-  assert.ok(!/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(text), `broken surrogate in ${JSON.stringify(text)}`);
+  assertConverged(peers);
+  assert.equal(register(a).size, 1);
+  assert.equal(register(b).size, 1);
+});
+
+test('emoji and other text round-trip unchanged', () => {
+  const peers = share();
+  const [a] = peers;
+  change(a, () => (lineOf(a, 'l1').text = 'DANA stares at the microwave. 🌯🔥 — “47:00”'));
+  deliverAll(peers);
+  assert.equal(assertConverged(peers).episodes[0].scenes[0].lines[0].text, 'DANA stares at the microwave. 🌯🔥 — “47:00”');
 });
 
 test('two people adding a line in the same place both keep their line', () => {
@@ -292,7 +334,7 @@ test('edits made offline merge when people reconnect, whatever order updates arr
   assert.equal(project.episodes[0].scenes[1].lines[0].text, 'DANA paces.');
   assert.deepEqual(project.characters.map((ch) => ch.id), ['dana', 'gus', 'pell']);
   assert.equal(project.series.notes, 'Pilot table read Friday.');
-  assert.equal(project.episodes[0].scenes[0].lines[2].text, "(entering) It's not a burrito, Dana. It's a commitment.");
+  assert.equal(project.episodes[0].scenes[0].lines[2].text, "(entering) It's not a burrito. It's a commitment.");
 });
 
 test("remote changes patch the live project in place, so views' references stay good", () => {
@@ -378,14 +420,14 @@ test('series fields, traits, timeline and location assets all sync', () => {
   assert.equal(project.series.timeline[0].text, 'Nobody forgets.');
 });
 
-test('typing a character sends a small update, not the whole project', () => {
+test('committing a line sends a small update, not the whole project', () => {
   const [a] = share();
   change(a, () => (lineOf(a, 'l5').text += '!'));
   const size = a.log.at(-1).length;
   assert.ok(size < 100, `update was ${size} bytes`);
 });
 
-test('a long script stays quick to sync on each keystroke', () => {
+test('a long script stays quick to commit to', () => {
   const project = sample();
   const scene = project.episodes[0].scenes[0];
   for (let s = 0; s < 30; s++) {
@@ -402,7 +444,7 @@ test('a long script stays quick to sync on each keystroke', () => {
     line.text += 'x';
     a.binding.pushLocal();
   }
-  const perKey = (performance.now() - start) / 50;
+  const perCommit = (performance.now() - start) / 50;
   // About 1,200 lines. Generous, so a slow test machine doesn't fail it; typically a few ms.
-  assert.ok(perKey < 50, `${perKey.toFixed(1)} ms per keystroke`);
+  assert.ok(perCommit < 50, `${perCommit.toFixed(1)} ms per commit`);
 });

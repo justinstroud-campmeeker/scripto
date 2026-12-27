@@ -5,7 +5,7 @@
 //
 // The document's shape:
 //   doc.getMap('meta')         app, version, schema
-//   doc.getMap('series')       title, logline, background, notes (Y.Text); timeline (a list)
+//   doc.getMap('series')       title, logline, background, notes (text); timeline (a list)
 //   doc.getMap('characters')   a list of characters
 //   doc.getMap('locations')    a list of locations, each with a list of assets
 //   doc.getMap('episodes')     a list of episodes → scenes → lines
@@ -15,8 +15,15 @@
 // index string. Order is by pos, then id. Moving an item only changes its pos, so a move never
 // loses a collaborator's concurrent edits to the item, as a delete-and-reinsert in a Y.Array would.
 //
-// Text fields are Y.Text, edited by the smallest insert and delete, so concurrent typing in one
-// field merges. Every other field is a plain value, and the last write wins.
+// Text is shared a whole field at a time, never character by character: what someone types stays
+// on their screen until they commit it (Enter, or leaving the field), and the latest commit wins.
+// Each text field is a small "register": a Y.Map from each copy's client id to its latest commit,
+// { v: text, at: time }. The value is the commit with the latest time. That keeps "last Enter
+// wins" true even for edits made offline: Yjs on its own settles two conflicting edits made at the
+// same time by client id, not by when they happened. A commit is always timed after every commit
+// it has seen for that field, so a copy whose clock is behind still wins when it commits after
+// seeing someone else's text. Committing deletes the entries it beats, so a register usually holds
+// one entry. Every other field is a plain value, and the last write wins.
 
 import * as Y from '../../vendor/yjs.mjs';
 
@@ -57,6 +64,10 @@ const ROOT_KEYS = Object.keys(SCHEMAS.root);
 const POS = 'pos';
 
 const kindOf = (schema, key) => SCHEMAS[schema][key] || value;
+
+// Who is writing, and the commit time, for the transaction in progress. Set by seedDoc and
+// pushLocal.
+let writer = { key: '0', at: 0 };
 const clone = (v) => (v === undefined ? undefined : structuredClone(v));
 
 function sameJson(a, b) {
@@ -70,9 +81,9 @@ function sameJson(a, b) {
 function newY(kind, v) {
   switch (kind.t) {
     case TEXT: {
-      const t = new Y.Text();
-      if (v) t.insert(0, String(v));
-      return t;
+      const m = new Y.Map();
+      m.set(writer.key, { v: String(v ?? ''), at: writer.at });
+      return m;
     }
     case LIST: {
       const m = new Y.Map();
@@ -110,28 +121,31 @@ function newItem(item, pos, schema) {
   return m;
 }
 
-/** Turn `base` into `next` with the smallest single delete and insert. */
-function applyTextDiff(ytext, base, next) {
-  if (base === next) return;
-  let start = 0;
-  const max = Math.min(base.length, next.length);
-  while (start < max && base.charCodeAt(start) === next.charCodeAt(start)) start++;
-  let end = 0;
-  while (
-    end < max - start &&
-    base.charCodeAt(base.length - 1 - end) === next.charCodeAt(next.length - 1 - end)
-  ) end++;
-  // Don't split a surrogate pair (emoji and other characters outside the BMP).
-  while (start > 0 && isLowSurrogate(base.charCodeAt(start))) start--;
-  while (end > 0 && isHighSurrogate(base.charCodeAt(base.length - end - 1))) end--;
-  const removed = base.length - start - end;
-  if (removed > 0) ytext.delete(start, removed);
-  const inserted = next.slice(start, next.length - end);
-  if (inserted) ytext.insert(start, inserted);
+const isCommit = (e) => e && typeof e === 'object' && typeof e.v === 'string' && Number.isFinite(e.at);
+
+/** The winning commit in a text register: the latest, then the larger client id on a tie. */
+function latestCommit(reg) {
+  let best = null;
+  let bestKey = '';
+  reg.forEach((e, k) => {
+    if (!isCommit(e)) return;
+    if (!best || e.at > best.at || (e.at === best.at && k > bestKey)) {
+      best = e;
+      bestKey = k;
+    }
+  });
+  return best;
 }
 
-const isHighSurrogate = (c) => c >= 0xd800 && c <= 0xdbff;
-const isLowSurrogate = (c) => c >= 0xdc00 && c <= 0xdfff;
+const readRegister = (reg) => latestCommit(reg)?.v ?? '';
+
+/** Commit `text` to a register: timed after everything it holds, then prune what it beats. */
+function commitText(reg, text) {
+  const latest = latestCommit(reg);
+  const at = Math.max(writer.at, latest ? latest.at + 1 : 0);
+  reg.set(writer.key, { v: text, at });
+  for (const [k, e] of [...reg.entries()]) if (k !== writer.key && (!isCommit(e) || e.at <= at)) reg.delete(k);
+}
 
 /** Update the fields of `ymap` from `prev` (what the document last held) to `next`. */
 function diffFields(ymap, prev, next, schema) {
@@ -148,8 +162,8 @@ function diffFields(ymap, prev, next, schema) {
     const y = ymap.get(k);
     switch (kind.t) {
       case TEXT:
-        if (!(y instanceof Y.Text)) ymap.set(k, newY(kind, nv));
-        else if (pv !== nv) applyTextDiff(y, y.toString(), String(nv));
+        if (!(y instanceof Y.Map)) ymap.set(k, newY(kind, nv));
+        else if (pv !== nv && readRegister(y) !== String(nv)) commitText(y, String(nv));
         break;
       case LIST:
         if (!(y instanceof Y.Map)) ymap.set(k, newY(kind, nv));
@@ -253,7 +267,7 @@ function longestIncreasing(values) {
 function readY(kind, y) {
   switch (kind.t) {
     case TEXT:
-      return y instanceof Y.Text ? y.toString() : typeof y === 'string' ? y : '';
+      return y instanceof Y.Map ? readRegister(y) : typeof y === 'string' ? y : '';
     case LIST:
       return y instanceof Y.Map ? readList(y, kind.of) : [];
     case MAP: {
@@ -350,8 +364,9 @@ export function isEmpty(doc) {
  * two copies each seeding the same document would create every field twice, and one copy's
  * fields would win.
  */
-export function seedDoc(doc, project, origin = null) {
+export function seedDoc(doc, project, { origin = null, now = Date.now } = {}) {
   if (!isEmpty(doc)) throw new Error('This document already holds a project.');
+  writer = { key: String(doc.clientID), at: now() };
   doc.transact(() => {
     const meta = doc.getMap('meta');
     meta.set('schema', SCHEMA_VERSION);
@@ -369,17 +384,23 @@ export function seedDoc(doc, project, origin = null) {
  * Binds one live project object to a document.
  *
  *   const binding = new ProjectBinding(doc, project, { onRemote })
- *   …change `project` in place…; binding.pushLocal()     after every local change
+ *   …change `project` in place…; binding.pushLocal()     on every commit
  *   onRemote(project) is called after a change from elsewhere has been patched into `project`
  *
- * `pushLocal` must run straight after each local change, before anything else can run: a remote
- * change patches `project` to match the document, and would undo local changes not yet pushed.
+ * Uncommitted typing belongs in the text field on screen, not in `project`. A remote change
+ * patches `project` to match the document, so a change written into `project` but not yet pushed
+ * would be overwritten.
  */
 export class ProjectBinding {
-  constructor(doc, project, { onRemote = () => {} } = {}) {
+  /**
+   * `now` gives commit times. Step 2 adds the server's clock offset to it, so copies with a
+   * wrong clock still order their commits sensibly.
+   */
+  constructor(doc, project, { onRemote = () => {}, now = Date.now } = {}) {
     this.doc = doc;
     this.project = project;
     this.onRemote = onRemote;
+    this.now = now;
     /** Tags this binding's own transactions, so they aren't treated as remote. */
     this.origin = { binding: this };
     this.shadow = readProject(doc); // what the document held when last in step
@@ -393,9 +414,14 @@ export class ProjectBinding {
     doc.on('afterTransaction', this.handler);
   }
 
-  /** Write local changes to `project` into the document, as one transaction. */
+  /**
+   * Commit local changes to `project` into the document, as one transaction. Call it when the
+   * user commits (Enter, leaving a field, a structural change), not on every keystroke: each
+   * changed text field becomes a commit, and the latest commit wins.
+   */
   pushLocal() {
     const { doc, project, shadow } = this;
+    writer = { key: String(doc.clientID), at: this.now() };
     doc.transact(() => {
       const meta = doc.getMap('meta');
       for (const [k, v] of Object.entries(project)) {
