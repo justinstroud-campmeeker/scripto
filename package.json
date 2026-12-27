@@ -10,13 +10,17 @@
     "test": "node --no-warnings --test test/*.test.mjs",
     "icons": "node scripts/make-icons.mjs",
     "dist:mac": "electron-builder --mac --arm64",
-    "dist:win": "electron-builder --win --x64"
+    "dist:win": "electron-builder --win --x64",
+    "vendor": "node scripts/vendor.mjs"
   },
   "author": "Justin Stroud",
   "license": "UNLICENSED",
   "devDependencies": {
     "electron": "^45.6.1",
-    "electron-builder": "^26.0.0"
+    "electron-builder": "^26.0.0",
+    "esbuild": "^0.28.2",
+    "fractional-indexing": "^4.0.0",
+    "yjs": "^13.6.33"
   },
   "build": {
     "appId": "app.scripto.desktop",
